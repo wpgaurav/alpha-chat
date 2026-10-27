@@ -21,7 +21,7 @@ Alpha Chat turns your WordPress content into a conversational interface. It spli
 * **Performance-first.** The floating launcher is opt-in; chat assets only load on pages that use the block or [alpha_chat] shortcode. Script uses `defer`. Empty retrievals never call the LLM.
 * **Theme-proof widget.** Rendered inside a Shadow DOM with styles inlined — no theme CSS can override it.
 * **Token-frugal.** If retrieval returns nothing, the visitor gets your fallback message without any provider request.
-* **Privacy-respecting.** No telemetry. Your site contacts gauravtiwari.org only when you activate, deactivate, or check a free license for protected updates. Uninstalling cleans up every table and option.
+* **Privacy-respecting.** No telemetry. Your site contacts gauravtiwari.org only for the free update license: when you activate or deactivate it, and when WordPress checks for updates. Uninstalling cleans up every table and option.
 
 = Features =
 
@@ -45,6 +45,30 @@ Alpha Chat turns your WordPress content into a conversational interface. It spli
 * No upsells, no ads, no telemetry.
 * GPLv2-or-later, clean-room build.
 * Explicit opt-in before anything is sent to an external provider.
+
+== Privacy ==
+
+No telemetry: Alpha Chat doesn't send usage statistics, your content or your visitors' data to gauravtiwari.org.
+
+License and updates: when you activate a license, Alpha Chat sends the license key, the product ID, your site address and the plugin version, plus your WordPress and PHP versions, to the FluentCart store at gauravtiwari.org. It contacts the store again when you deactivate the license and when WordPress checks for updates. Nothing is sent before you enter a key. Update packages download over HTTPS from the store or its Cloudflare R2 storage.
+
+Nothing goes to an AI provider until you add that provider's API key. WordPress adds your site address and WordPress version to the user-agent of every outbound request, so connected services can see which site is calling.
+
+Services you connect:
+
+* Chat providers (OpenAI, Anthropic, DeepSeek, xAI or any OpenAI-compatible endpoint you enter) receive the visitor's message, recent conversation history and the site passages retrieved for it.
+* Embedding providers (OpenAI or Voyage AI) receive your published content when it's indexed, and each visitor question when it's searched.
+* OpenAI moderation, if you turn it on, receives visitor messages before they're answered.
+* The FAQ importer fetches only URLs an administrator enters.
+
+Data stored on your site:
+
+* Chat threads and messages, with a session hash of IP address and user agent (never the raw IP), and the user ID for logged-in visitors.
+* Contact form submissions (name, email, message, user agent and a hashed IP), which are also emailed to the admin address you set.
+* A conversation ID in the visitor's browser storage so a chat survives page loads.
+* Request logs are kept for 30 days. Chat threads and contact submissions stay until you delete them or uninstall the plugin.
+
+Store privacy policy: https://gauravtiwari.org/privacy-policy/
 
 == Installation ==
 
