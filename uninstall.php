@@ -47,6 +47,15 @@ function alpha_chat_uninstall_site(): void {
 		'alpha_chat_db_version',
 		'alpha_chat_installed_at',
 		'alpha_chat_license',
+		'alpha_chat_usage',
+		'alpha_chat_gaps',
+		'alpha_chat_models',
+		'alpha_chat_search_model',
+		'alpha_chat_relearn',
+		'alpha_chat_sweep',
+		'alpha_chat_restricted_purge',
+		'alpha_chat_index_version',
+		'alpha_chat_secrets_sealed',
 	];
 
 	foreach ( $options as $option ) {
@@ -54,7 +63,9 @@ function alpha_chat_uninstall_site(): void {
 	}
 
 	delete_transient( 'alpha_chat_update_info' );
-	wp_clear_scheduled_hook( 'alpha_chat_prune_logs' );
+	foreach ( [ 'alpha_chat_prune_logs', 'alpha_chat_sweep', 'alpha_chat_refresh_products', 'alpha_chat_summarize_gaps', 'alpha_chat_models_refresh', 'alpha_chat_prune_conversations' ] as $alpha_chat_hook ) {
+		wp_clear_scheduled_hook( $alpha_chat_hook );
+	}
 
 	$wpdb->query(
 		$wpdb->prepare(

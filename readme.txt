@@ -4,7 +4,7 @@ Tags: ai, chatbot, openai, anthropic, rag, gpt, claude, grok, deepseek
 Requires at least: 6.5
 Tested up to: 6.7
 Requires PHP: 8.2
-Stable tag: 0.5.1
+Stable tag: 0.6.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -37,7 +37,10 @@ Alpha Chat turns your WordPress content into a conversational interface. It spli
 * Action Scheduler-based async indexing with save_post / trash hooks.
 * Moderation via OpenAI moderation endpoint.
 * Conversation history with token + usage + sources metadata and CSV export.
-* Rate-limited endpoints (30 chat req/min per session, 5 contact submissions/hour per IP).
+* Rate-limited endpoints (20 chat requests a minute per conversation, 60 per 10 minutes per IP, 5 contact submissions an hour per IP), a daily token budget, a message length cap and a honeypot.
+* Answer rules you control: length, topic scope, clarifying questions, contact-form hand-off and your own rules.
+* Keyword search mode for providers without embeddings, plus fused meaning and keyword ranking.
+* Insights: questions Chat could not answer, summarized into topics with a page to write.
 * Filters and actions throughout: `alpha_chat_llm_provider`, `alpha_chat_embedding_provider`, `alpha_chat_vector_store`, `alpha_chat_indexable_post_types`, `alpha_chat_retrieved_chunks`, `alpha_chat_display_widget`, and more.
 
 = Philosophy =
@@ -56,17 +59,19 @@ Nothing goes to an AI provider until you add that provider's API key. WordPress 
 
 Services you connect:
 
-* Chat providers (OpenAI, Anthropic, DeepSeek, xAI or any OpenAI-compatible endpoint you enter) receive the visitor's message, recent conversation history and the site passages retrieved for it.
+* Chat providers (OpenAI, Anthropic, DeepSeek, xAI or any OpenAI-compatible endpoint you enter) receive the visitor's message, recent conversation history and the site passages retrieved for it. With unanswered-question summaries on, the chosen model also receives up to 200 of the last 30 days' unanswered questions once a day.
+* Each provider with a saved key is asked for its model list once a day, and when you click Test connection.
 * Embedding providers (OpenAI or Voyage AI) receive your published content when it's indexed, and each visitor question when it's searched.
 * OpenAI moderation, if you turn it on, receives visitor messages before they're answered.
 * The FAQ importer fetches only URLs an administrator enters.
 
 Data stored on your site:
 
-* Chat threads and messages, with a session hash of IP address and user agent (never the raw IP), and the user ID for logged-in visitors.
-* Contact form submissions (name, email, message, user agent and a hashed IP), which are also emailed to the admin address you set.
-* A conversation ID in the visitor's browser storage so a chat survives page loads.
-* Request logs are kept for 30 days. Chat threads and contact submissions stay until you delete them or uninstall the plugin.
+* Chat threads and messages, with a hash of the conversation's token (never an IP address), the user ID for logged-in visitors, and the visitor's email when they sent the contact form with the conversation attached.
+* Contact form submissions (name, email, message, user agent and a hashed IP), which are also emailed with the conversation to the admin address you set.
+* A conversation ID and token in the visitor's browser storage so a chat survives page loads.
+* Today's token count, to enforce the daily budget.
+* Request logs are kept for 30 days. Chat threads are deleted after the retention period you set (180 days by default on new installs). Contact submissions stay until you delete them or uninstall the plugin. Tools → Export Personal Data and Erase Personal Data cover both.
 
 Store privacy policy: https://gauravtiwari.org/privacy-policy/
 
@@ -127,6 +132,19 @@ IPs are hashed before storage. Thread and message tables store only the message 
 6. Widget — floating nudge prompt, chat panel with source cards.
 
 == Changelog ==
+
+= 0.6.0 =
+* New: **How Chat answers.** Answer length, topic scope (including "only what this site's content covers"), clarifying questions, pointing to the contact form, and up to 20 rules of your own.
+* New: **Models for each job.** Follow-ups, titles and unanswered-question summaries can use their own model or none.
+* New: **Limits.** Message length, questions per conversation, a daily token budget, a honeypot against bots, and a per-IP limit.
+* New: **Talk to a person.** The contact form sends the whole conversation with it.
+* New: **Retention and privacy.** Old conversations are deleted on your schedule; WordPress's privacy export and erase tools cover Alpha Chat.
+* New: **Knowledge.** Learn post types automatically; headings, excerpts, terms, custom fields and store product facts (WooCommerce, FluentCart, EDD) are learned; a 30-minute check keeps passages current; password-protected posts are never learned.
+* New: **Search.** Fused meaning and keyword ranking, a keyword-only mode that needs no embeddings key, and background relearning when you change the search model.
+* New: **Test connection**, **live model lists**, **Insights** for unanswered questions, **launcher placement** by page type and path, **sealed API keys** and `ALPHA_CHAT_CONFIG` in wp-config.php.
+* Changed: conversations belong to a server-issued token instead of IP and user agent; open conversations start over once after updating.
+* Changed: existing sites keep conversations forever and have no token budget until they set one.
+* Fixed: sources were never matched to the reply; Cloudflare's client-IP header is trusted only from Cloudflare.
 
 = 0.5.1 =
 * Changed: the default response length budget is doubled to 1600 tokens, so answers no longer cut off mid-sentence. New installs get the new default; existing installs keep their configured value under Settings → AI Model.

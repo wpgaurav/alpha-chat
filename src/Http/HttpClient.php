@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Http;
@@ -9,7 +10,8 @@ final class HttpClient {
 
 	public function __construct(
 		private readonly int $timeout = 60,
-	) {}
+	) {
+	}
 
 	/**
 	 * @param array<string, string>      $headers
@@ -88,8 +90,11 @@ final class HttpClient {
 			$header_lines[] = $name . ': ' . $value;
 		}
 
-		$buffer  = '';
-		$error   = '';
+		$buffer = '';
+		$error  = '';
+		// The start of the body, for the provider's own message when the request is refused: an
+		// error answer is plain JSON with no data: lines for the parser to see.
+		$head    = '';
 		$timeout = max( 60, $this->timeout );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_init -- wp_remote_request cannot consume SSE.
@@ -109,8 +114,11 @@ final class HttpClient {
 				CURLOPT_CONNECTTIMEOUT => 15,
 				CURLOPT_RETURNTRANSFER => false,
 				CURLOPT_HEADER         => false,
-				CURLOPT_WRITEFUNCTION  => static function ( $unused, string $chunk ) use ( &$buffer, $on_line ): int {
+				CURLOPT_WRITEFUNCTION  => static function ( $unused, string $chunk ) use ( &$buffer, &$head, $on_line ): int {
 					unset( $unused );
+					if ( strlen( $head ) < 16384 ) {
+						$head .= substr( $chunk, 0, 16384 - strlen( $head ) );
+					}
 					$buffer .= $chunk;
 					$pos     = strpos( $buffer, "\n" );
 					while ( false !== $pos ) {
@@ -142,8 +150,15 @@ final class HttpClient {
 		}
 
 		if ( $code < 200 || $code >= 300 ) {
+			$decoded = json_decode( $head, true );
+			$message = '';
+			if ( is_array( $decoded ) ) {
+				$message = is_array( $decoded['error'] ?? null )
+					? (string) ( $decoded['error']['message'] ?? '' )
+					: (string) ( $decoded['error'] ?? $decoded['message'] ?? $decoded['detail'] ?? '' );
+			}
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception data is not rendered as HTML.
-			throw new HttpException( sprintf( 'HTTP %d', $code ), $code );
+			throw new HttpException( '' !== $message ? $message : sprintf( 'HTTP %d', $code ), $code, is_array( $decoded ) ? $decoded : [] );
 		}
 	}
 

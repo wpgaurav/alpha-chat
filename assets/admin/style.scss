@@ -741,3 +741,78 @@
 		word-break: break-word;
 	}
 }
+
+// Settings ported from Core Support: checklists, per-job models, connection test, insights.
+.alpha-chat-checklist {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+	gap: 8px 16px;
+	margin: 8px 0 16px;
+}
+
+.alpha-chat-tasks {
+	display: grid;
+	gap: 16px;
+}
+
+.alpha-chat-placement {
+	margin-bottom: 16px;
+}
+
+.alpha-chat-test {
+	margin-top: 16px;
+
+	&__actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 12px;
+		margin: 8px 0;
+	}
+
+	&__meta {
+		color: #646970;
+		font-size: 12px;
+	}
+
+	&__results {
+		margin: 8px 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	&__line {
+		margin: 4px 0;
+		padding-left: 12px;
+		border-left: 3px solid #c3c4c7;
+
+		&.is-ok {
+			border-color: #00a32a;
+		}
+
+		&.is-error {
+			border-color: #d63638;
+		}
+	}
+}
+
+.alpha-chat-topics {
+	margin: 12px 0 0 20px;
+
+	> li {
+		margin-bottom: 12px;
+	}
+
+	p {
+		margin: 4px 0;
+	}
+
+	&__count {
+		color: #646970;
+		font-size: 12px;
+	}
+}
+
+.alpha-chat-kb-status {
+	margin-bottom: 16px;
+}

@@ -20,6 +20,8 @@ final class SettingsRepositoryTest extends TestCase {
 		Functions\when( 'sanitize_text_field' )->alias( static fn ( string $v ): string => trim( strip_tags( $v ) ) );
 		Functions\when( 'wp_strip_all_tags' )->alias( static fn ( string $v ): string => strip_tags( $v ) );
 		Functions\when( 'esc_url_raw' )->returnArg( 1 );
+		Functions\when( 'wp_salt' )->justReturn( 'test-auth-salt' );
+		Functions\when( 'get_current_blog_id' )->justReturn( 1 );
 		Functions\when( 'sanitize_hex_color' )->alias(
 			static function ( string $value ): ?string {
 				return preg_match( '/^#(?:[0-9a-fA-F]{3}){1,2}$/', $value ) === 1 ? $value : null;
@@ -50,7 +52,11 @@ final class SettingsRepositoryTest extends TestCase {
 		$this->assertArrayHasKey( 'voyage_api_key', $defaults );
 		$this->assertSame( 'openai', $defaults['embedding_provider'] );
 		$this->assertSame( 'low', $defaults['reasoning_effort'] );
-		$this->assertSame( 'gpt-5.6-luna', $defaults['chat_model'] );
+		$this->assertSame( 'gpt-6-luna', $defaults['chat_model'] );
+		$this->assertSame( 'short', $defaults['answer_length'] );
+		$this->assertSame( 2000, $defaults['message_max_chars'] );
+		$this->assertSame( 180, $defaults['retention_days'] );
+		$this->assertSame( [], $defaults['knowledge_post_types'] );
 	}
 
 	public function test_mask_secret_returns_bullets(): void {
@@ -184,7 +190,23 @@ final class SettingsRepositoryTest extends TestCase {
 		$repo      = new SettingsRepository();
 		$sanitized = $repo->sanitize( [ 'openai_api_key' => 'sk-new-value' ] );
 
-		$this->assertSame( 'sk-new-value', $sanitized['openai_api_key'] );
+		$this->assertStringStartsWith( 'vault:v1:', $sanitized['openai_api_key'], 'Keys are stored sealed.' );
+		$this->assertSame( 'sk-new-value', \AlphaChat\Support\Vault::open( $sanitized['openai_api_key'] ) );
+	}
+
+	public function test_sanitize_rejects_a_key_with_spaces(): void {
+		Functions\when( 'get_option' )->alias( static fn ( string $key ): mixed => 'admin_email' === $key ? '' : [] );
+
+		$this->expectException( \InvalidArgumentException::class );
+		( new SettingsRepository() )->sanitize( [ 'openai_api_key' => 'sk-new value' ] );
+	}
+
+	public function test_a_key_saved_before_sealing_is_still_read(): void {
+		Functions\when( 'get_option' )->alias(
+			static fn ( string $key ): mixed => 'alpha_chat_settings' === $key ? [ 'openai_api_key' => 'sk-plain' ] : ''
+		);
+
+		$this->assertSame( 'sk-plain', ( new SettingsRepository() )->get( 'openai_api_key' ) );
 	}
 
 	public function test_sanitize_bool_coerces_truthy_values(): void {

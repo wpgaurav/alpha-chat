@@ -153,6 +153,105 @@ export type Settings = {
 	contact_cta_label: string;
 	contact_success_message: string;
 	contact_notify_email: string;
+	answer_length: 'short' | 'balanced' | 'detailed';
+	topic_scope: 'site' | 'content' | 'open';
+	ask_clarifying: boolean;
+	suggest_handoff: boolean;
+	response_rules: string;
+	task_models: Record< string, TaskChoice >;
+	message_max_chars: number;
+	max_turns: number;
+	daily_token_budget: number;
+	retention_days: number;
+	knowledge_post_types: string[];
+	knowledge_hidden_fields: string;
+	gap_summaries: boolean;
+	launcher_places: string[];
+	launcher_paths: string;
+	launcher_exclude: string;
+};
+
+export type TaskChoice = {
+	model: string;
+	reasoning: string;
+};
+
+export type Option = {
+	value: string;
+	label: string;
+};
+
+export type SettingsMeta = {
+	locked: string[];
+	answer_lengths: Option[];
+	topic_scopes: Option[];
+	tasks: { id: string; label: string; hint: string }[];
+	reasoning: string[];
+	placements: Option[];
+	post_types: Option[];
+	models: { checked: number; errors: Record< string, string > };
+	budget_today: number;
+	gap_days: number;
+};
+
+export type TestResult = {
+	ok: boolean;
+	message: string;
+	seconds: number;
+	reply: string;
+	tokens: number;
+};
+
+export type TestResponse = {
+	chat: TestResult;
+	search: TestResult | null;
+	tasks: { label: string; result: TestResult }[];
+};
+
+export type GapTopic = {
+	topic: string;
+	count: number;
+	summary: string;
+	doc: string;
+	examples: string[];
+};
+
+export type Insights = {
+	days: number;
+	questions: { question: string; thread: string; at: string }[];
+	summary: {
+		at: number;
+		questions: number;
+		model: string;
+		topics: GapTopic[];
+		error: string;
+	} | null;
+	enabled: boolean;
+	budget: { used: number; limit: number };
+};
+
+export type KnowledgeStatus = {
+	types: {
+		type: string;
+		label: string;
+		published: number;
+		learned: number;
+		nothing: number;
+	}[];
+	sweep: {
+		time: number;
+		learned: number;
+		unchanged: number;
+		forgotten: number;
+		waiting: number;
+		failed: number;
+	} | null;
+	search: {
+		active: string;
+		target: string;
+		progress: { missing: number; total: number };
+	};
+	queue: QueueStats;
 };
 
 export type Faq = {
@@ -199,6 +298,7 @@ export type SettingsResponse = {
 	settings: Settings;
 	stats: Stats;
 	catalog: ModelCatalog;
+	meta: SettingsMeta;
 };
 
 export type KbItem = {
@@ -268,6 +368,29 @@ export const adminApi = {
 		api< SettingsResponse >( '/settings', {
 			method: 'POST',
 			body: { data },
+		} ),
+	testConnection: ( body: {
+		model: string;
+		embedding: string;
+		keys: Record< string, string >;
+		tasks: Record< string, string >;
+	} ) => api< TestResponse >( '/ai/test', { method: 'POST', body } ),
+	refreshModels: () =>
+		api< {
+			catalog: ModelCatalog;
+			models: SettingsMeta[ 'models' ];
+		} >( '/ai/models/refresh', { method: 'POST' } ),
+	getInsights: () => api< Insights >( '/insights' ),
+	summarizeInsights: () =>
+		api< Insights & { ok: boolean } >( '/insights/summarize', {
+			method: 'POST',
+		} ),
+	getKnowledgeStatus: () =>
+		api< KnowledgeStatus >( '/knowledge-base/status' ),
+	forgetType: ( postType: string ) =>
+		api< { forgotten: number } >( '/knowledge-base/forget-type', {
+			method: 'POST',
+			body: { post_type: postType },
 		} ),
 	listKnowledgeBase: ( params: {
 		search?: string;

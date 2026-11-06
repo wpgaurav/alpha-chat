@@ -1,9 +1,11 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Providers\OpenAICompatible;
 
 use AlphaChat\Http\HttpClient;
+use AlphaChat\Http\HttpException;
 use AlphaChat\Providers\Contracts\LLMProvider;
 use AlphaChat\Providers\ReasoningMap;
 
@@ -19,7 +21,8 @@ final class ChatCompletionsClient implements LLMProvider {
 		private readonly string $api_key,
 		private readonly string $model,
 		private readonly array $payload_extras = [],
-	) {}
+	) {
+	}
 
 	public function id(): string {
 		return $this->id;
@@ -69,21 +72,29 @@ final class ChatCompletionsClient implements LLMProvider {
 			return $result;
 		}
 
-		$model   = (string) ( $options['model'] ?? $this->model );
-		$payload = self::build_payload( $model, $messages, $options, $this->payload_extras, $this->id );
+		$model             = (string) ( $options['model'] ?? $this->model );
+		$payload           = self::build_payload( $model, $messages, $options, $this->payload_extras, $this->id );
 		$payload['stream'] = true;
+		// Streams leave out token usage unless asked, and the daily budget is counted from it.
+		if ( in_array( $this->id, [ 'openai', 'deepseek' ], true ) ) {
+			$payload['stream_options'] = [ 'include_usage' => true ];
+		}
 
 		$content = '';
 		$usage   = null;
+		$failure = '';
 
 		$this->http->post_sse(
 			$this->endpoint,
 			[ 'Authorization' => 'Bearer ' . $this->api_key ],
 			$payload,
-			function ( string $line ) use ( &$content, &$usage, $on_delta ): void {
+			function ( string $line ) use ( &$content, &$usage, &$failure, $on_delta ): void {
 				$parsed = self::parse_sse_line( $line );
 				if ( null === $parsed ) {
 					return;
+				}
+				if ( isset( $parsed['error'] ) ) {
+					$failure = $parsed['error'];
 				}
 				if ( isset( $parsed['delta'] ) && '' !== $parsed['delta'] ) {
 					$content .= $parsed['delta'];
@@ -95,6 +106,13 @@ final class ChatCompletionsClient implements LLMProvider {
 			}
 		);
 
+		// A provider can end a stream that started with HTTP 200 with an error object; what arrived
+		// before it is a cut-off answer, not the answer.
+		if ( '' !== $failure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are not rendered as HTML.
+			throw new HttpException( $failure, 0 );
+		}
+
 		$result = [ 'content' => $content ];
 		if ( is_array( $usage ) ) {
 			$result['usage'] = $usage;
@@ -104,7 +122,7 @@ final class ChatCompletionsClient implements LLMProvider {
 	}
 
 	/**
-	 * @return array{delta?: string, usage?: array<string, int>}|null
+	 * @return array{delta?: string, usage?: array<string, int>, error?: string}|null
 	 */
 	public static function parse_sse_line( string $line ): ?array {
 		$line = trim( $line );
@@ -126,6 +144,12 @@ final class ChatCompletionsClient implements LLMProvider {
 		}
 
 		$out = [];
+		if ( isset( $decoded['error'] ) ) {
+			$message      = is_array( $decoded['error'] ) ? ( $decoded['error']['message'] ?? '' ) : $decoded['error'];
+			$out['error'] = is_string( $message ) && '' !== $message ? $message : 'The provider stopped the answer with an error.';
+			return $out;
+		}
+
 		$delta = $decoded['choices'][0]['delta']['content'] ?? null;
 		if ( is_string( $delta ) && '' !== $delta ) {
 			$out['delta'] = $delta;
@@ -143,7 +167,7 @@ final class ChatCompletionsClient implements LLMProvider {
 	 *
 	 * @var list<string>
 	 */
-	private const REASONING_PREFIXES = [ 'gpt-5', 'o1', 'o3', 'o4' ];
+	private const REASONING_PREFIXES = [ 'gpt-5', 'gpt-6', 'gpt-7', 'gpt-8', 'gpt-9', 'o1', 'o3', 'o4' ];
 
 	/**
 	 * @param list<array{role: string, content: string}> $messages
@@ -180,7 +204,7 @@ final class ChatCompletionsClient implements LLMProvider {
 
 		$effort = $options['reasoning_effort'] ?? ( in_array( $provider, [ 'openai', 'xai', 'deepseek' ], true ) ? ReasoningMap::DEFAULT : null );
 		if ( is_string( $effort ) ) {
-			$payload = array_merge( $payload, ReasoningMap::payload( $provider, $effort ) );
+			$payload = array_merge( $payload, ReasoningMap::payload( $provider, $effort, $model ) );
 		}
 
 		return $payload;

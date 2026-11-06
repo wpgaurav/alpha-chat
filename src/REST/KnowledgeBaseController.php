@@ -5,7 +5,10 @@ namespace AlphaChat\REST;
 
 use AlphaChat\Database\Schema;
 use AlphaChat\KnowledgeBase\Indexer;
+use AlphaChat\KnowledgeBase\SearchModel;
+use AlphaChat\KnowledgeBase\Sweep;
 use AlphaChat\Scheduler\ReindexScheduler;
+use AlphaChat\Settings\SettingsRepository;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -18,6 +21,32 @@ final class KnowledgeBaseController {
 	) {}
 
 	public function register( string $namespace ): void {
+		register_rest_route(
+			$namespace,
+			'/knowledge-base/status',
+			[
+				'methods'             => 'GET',
+				'callback'            => [ $this, 'status' ],
+				'permission_callback' => [ SettingsController::class, 'can_manage' ],
+			]
+		);
+
+		register_rest_route(
+			$namespace,
+			'/knowledge-base/forget-type',
+			[
+				'methods'             => 'POST',
+				'callback'            => [ $this, 'forget_type' ],
+				'permission_callback' => [ SettingsController::class, 'can_manage' ],
+				'args'                => [
+					'post_type' => [
+						'type'     => 'string',
+						'required' => true,
+					],
+				],
+			]
+		);
+
 		register_rest_route(
 			$namespace,
 			'/knowledge-base',
@@ -175,7 +204,9 @@ final class KnowledgeBaseController {
 			if ( ! $post instanceof \WP_Post ) {
 				continue;
 			}
-			$chunks  = (int) $wpdb->get_var(
+			// While a new search model is learned a post holds passages of both; count one set.
+			$chunks  = (int) get_post_meta( $post->ID, '_alpha_chat_chunk_count', true );
+			$chunks  = $chunks > 0 && $this->indexer->is_indexed( $post->ID ) ? $chunks : (int) $wpdb->get_var(
 				$wpdb->prepare(
 					'SELECT COUNT(*) FROM %i WHERE source_type = %s AND source_id = %d',
 					$chunks_table,
@@ -225,6 +256,51 @@ final class KnowledgeBaseController {
 		return new WP_REST_Response( [ 'removed' => true, 'post_id' => $post_id ] );
 	}
 
+	/**
+	 * What Chat has learned, by post type; the last 30-minute check; and how far a new search
+	 * model has been learned.
+	 */
+	public function status(): WP_REST_Response {
+		$learned = $this->indexer->counts_by_type();
+		$nothing = $this->indexer->nothing_by_type();
+		$types   = [];
+		foreach ( SettingsRepository::post_types() as $type => $label ) {
+			$published = wp_count_posts( $type );
+			$types[]   = [
+				'type'      => $type,
+				'label'     => $label,
+				'published' => isset( $published->publish ) ? (int) $published->publish : 0,
+				'learned'   => $learned[ $type ] ?? 0,
+				'nothing'   => $nothing[ $type ] ?? 0,
+			];
+		}
+		$active = SearchModel::active();
+		$target = $this->indexer->target_model();
+
+		return new WP_REST_Response(
+			[
+				'types'  => $types,
+				'sweep'  => Sweep::last(),
+				'search' => [
+					'active'   => $active,
+					'target'   => $target,
+					'progress' => SearchModel::progress( $active, $target ),
+				],
+				'queue'  => $this->scheduler->queue_counts(),
+			]
+		);
+	}
+
+	/** Forgets every learned post of a type. */
+	public function forget_type( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		$type = sanitize_key( (string) $request->get_param( 'post_type' ) );
+		if ( ! array_key_exists( $type, SettingsRepository::post_types() ) ) {
+			return new WP_Error( 'alpha_chat_invalid_type', __( 'Choose a post type.', 'alpha-chat' ), [ 'status' => 400 ] );
+		}
+		$this->scheduler->clear_type( $type );
+		return new WP_REST_Response( [ 'forgotten' => $this->indexer->forget_type( $type ) ] );
+	}
+
 	public function reindex_all( WP_REST_Request $request ): WP_REST_Response {
 		$requested = (string) $request->get_param( 'post_type' );
 		$types     = ( '' === $requested || 'any' === $requested )
@@ -233,6 +309,8 @@ final class KnowledgeBaseController {
 
 		$count = 0;
 		foreach ( $types as $type ) {
+			// This run covers every post, so jobs queued earlier for the type are not needed.
+			$this->scheduler->clear_type( $type );
 			$count += $this->scheduler->queue_all( $type );
 		}
 

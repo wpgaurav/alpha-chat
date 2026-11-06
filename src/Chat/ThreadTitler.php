@@ -1,9 +1,11 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Chat;
 
 use AlphaChat\Providers\ProviderFactory;
+use AlphaChat\Providers\ReasoningMap;
 use AlphaChat\Settings\SettingsRepository;
 use AlphaChat\Support\Logger;
 use Throwable;
@@ -26,7 +28,8 @@ final class ThreadTitler {
 		private readonly ThreadRepository $threads,
 		private readonly MessageRepository $messages,
 		private readonly Logger $logger,
-	) {}
+	) {
+	}
 
 	public function register(): void {
 		add_action( self::HOOK, [ $this, 'run' ], 10, 1 );
@@ -67,7 +70,7 @@ final class ThreadTitler {
 			return;
 		}
 
-		$history = $this->messages->for_thread( $thread_id, 4 );
+		$history = $this->messages->first_in_thread( $thread_id, 4 );
 		$user    = '';
 		$reply   = '';
 		foreach ( $history as $entry ) {
@@ -118,18 +121,21 @@ final class ThreadTitler {
 			],
 		];
 
-		$completion = $this->providers->llm()->complete(
+		$task       = $this->providers->task( Tasks::TITLES ) ?? [ 'provider' => 'openai', 'model' => '', 'reasoning' => 'off' ];
+		$completion = $this->providers->llm( Tasks::TITLES )->complete(
 			$prompt,
 			[
-				// Deliberately tiny: this is a handful of words.
-				'max_tokens'       => 24,
+				// Deliberately tiny: this is a handful of words, plus room to think when the model must.
+				'max_tokens'       => 24 + ReasoningMap::headroom( $task['provider'], $task['reasoning'], $task['model'] ),
 				'temperature'      => 0.3,
-				'top_p'            => 1.0,
-				'reasoning_effort' => 'off',
+				'reasoning_effort' => $task['reasoning'],
 			]
 		);
+		$usage      = is_array( $completion['usage'] ?? null ) ? $completion['usage'] : [];
+		// Titles count toward the daily budget too; estimate at four characters a token when the provider sends nothing.
+		Budget::add( [] !== $usage ? $usage : [ 'total_tokens' => (int) ceil( ( mb_strlen( $prompt[0]['content'] . $prompt[1]['content'] ) + mb_strlen( $completion['content'] ) ) / 4 ) ] );
 
-		return (string) ( $completion['content'] ?? '' );
+		return $completion['content'];
 	}
 
 	/**

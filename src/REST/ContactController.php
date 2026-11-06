@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace AlphaChat\REST;
 
 use AlphaChat\Chat\ContactRepository;
+use AlphaChat\Chat\Handoff;
 use AlphaChat\Settings\SettingsRepository;
 use AlphaChat\Support\ClientIp;
 use AlphaChat\Support\RateLimiter;
@@ -16,6 +17,7 @@ final class ContactController {
 	public function __construct(
 		private readonly ContactRepository $contacts,
 		private readonly SettingsRepository $settings,
+		private readonly Handoff $handoff,
 	) {}
 
 	public function register( string $namespace ): void {
@@ -41,13 +43,22 @@ final class ContactController {
 						'sanitize_callback' => 'sanitize_email',
 						'validate_callback' => static fn ( $v ): bool => is_string( $v ) && is_email( $v ),
 					],
+					// Optional when the conversation is attached: its transcript says what they need.
 					'message' => [
-						'required'          => true,
 						'type'              => 'string',
+						'default'           => '',
 						'sanitize_callback' => 'sanitize_textarea_field',
-						'validate_callback' => static fn ( $v ): bool => is_string( $v ) && '' !== trim( $v ),
 					],
 					'thread'  => [
+						'type'              => 'string',
+						'sanitize_callback' => 'sanitize_text_field',
+					],
+					// The conversation's token, which proves the transcript is the visitor's own.
+					'token'   => [
+						'type'              => 'string',
+						'sanitize_callback' => 'sanitize_text_field',
+					],
+					'website' => [
 						'type'              => 'string',
 						'sanitize_callback' => 'sanitize_text_field',
 					],
@@ -88,6 +99,11 @@ final class ContactController {
 			return new WP_Error( 'alpha_chat_contact_disabled', __( 'The contact form is disabled.', 'alpha-chat' ), [ 'status' => 403 ] );
 		}
 
+		// People never fill the hidden field; bots that do get a polite, empty success.
+		if ( '' !== (string) $request->get_param( 'website' ) ) {
+			return new WP_REST_Response( [ 'ok' => true, 'id' => 0 ] );
+		}
+
 		$too_many = new WP_Error(
 			'alpha_chat_rate_limited',
 			__( 'Too many submissions. Try again later.', 'alpha-chat' ),
@@ -109,10 +125,20 @@ final class ContactController {
 		}
 
 		$user_id = get_current_user_id();
-		$name    = (string) $request->get_param( 'name' );
+		$name    = mb_substr( (string) $request->get_param( 'name' ), 0, 100 );
 		$email   = (string) $request->get_param( 'email' );
-		$message = (string) $request->get_param( 'message' );
+		$message = mb_substr( trim( (string) $request->get_param( 'message' ) ), 0, 4000 );
 		$thread  = (string) $request->get_param( 'thread' );
+
+		// Only a conversation the visitor proves is theirs travels with the message.
+		$owned      = '' === $thread ? null : $this->handoff->owned( $thread, (string) $request->get_param( 'token' ), $user_id );
+		$transcript = null === $owned ? '' : $this->handoff->transcript( $owned );
+		if ( null === $owned ) {
+			$thread = '';
+		}
+		if ( '' === $message && '' === $transcript ) {
+			return new WP_Error( 'alpha_chat_empty_message', __( 'Tell us how we can help.', 'alpha-chat' ), [ 'status' => 422 ] );
+		}
 
 		$id = $this->contacts->create(
 			[
@@ -126,14 +152,18 @@ final class ContactController {
 			]
 		);
 
-		$this->notify_admin( $id, $name, $email, $message, $thread );
+		if ( null !== $owned ) {
+			$this->handoff->attach( $owned, $email );
+		}
+
+		$this->notify_admin( $id, $name, $email, $message, $thread, $transcript );
 
 		do_action( 'alpha_chat_contact_submitted', $id, $request );
 
 		return new WP_REST_Response( [ 'ok' => true, 'id' => $id ] );
 	}
 
-	private function notify_admin( int $id, string $name, string $email, string $message, string $thread ): void {
+	private function notify_admin( int $id, string $name, string $email, string $message, string $thread, string $transcript = '' ): void {
 		$to = (string) $this->settings->get( 'contact_notify_email', '' );
 		if ( '' === $to || ! is_email( $to ) ) {
 			$to = (string) get_option( 'admin_email' );
@@ -156,8 +186,16 @@ final class ContactController {
 			sprintf( __( 'Email: %s', 'alpha-chat' ), $email ),
 			'',
 			__( 'Message:', 'alpha-chat' ),
-			$message,
+			'' !== $message ? $message : __( '(The visitor asked for a person without a note.)', 'alpha-chat' ),
 			'',
+		];
+		if ( '' !== $transcript ) {
+			$lines[] = __( 'Chat transcript:', 'alpha-chat' );
+			$lines[] = $transcript;
+			$lines[] = '';
+		}
+		$lines = [
+			...$lines,
 			'—',
 			/* translators: %s: conversation thread identifier */
 			sprintf( __( 'Thread: %s', 'alpha-chat' ), '' === $thread ? __( '(none)', 'alpha-chat' ) : $thread ),

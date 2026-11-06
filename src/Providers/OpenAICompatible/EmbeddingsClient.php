@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Providers\OpenAICompatible;
@@ -8,6 +9,11 @@ use AlphaChat\Providers\Contracts\EmbeddingProvider;
 
 final class EmbeddingsClient implements EmbeddingProvider {
 
+	/**
+	 * @param int    $dimensions      Vector size the API returns.
+	 * @param string $dimension_param Request field that shortens vectors (`dimensions` for OpenAI,
+	 *                                `output_dimension` for Voyage), or '' to keep the native size.
+	 */
 	public function __construct(
 		private readonly HttpClient $http,
 		private readonly string $endpoint,
@@ -15,10 +21,20 @@ final class EmbeddingsClient implements EmbeddingProvider {
 		private readonly string $model,
 		private readonly int $dimensions,
 		private readonly bool $supports_input_type = false,
-	) {}
+		private readonly string $dimension_param = '',
+	) {
+	}
 
+	/**
+	 * The id stored with every vector: the API model, plus "@size" when vectors are shortened, so
+	 * vectors of different sizes are never compared and a size change re-learns every post.
+	 */
 	public function model(): string {
-		return $this->model;
+		return self::stored_id( $this->model, '' !== $this->dimension_param ? $this->dimensions : 0 );
+	}
+
+	public static function stored_id( string $model, int $dimensions ): string {
+		return $dimensions > 0 ? $model . '@' . $dimensions : $model;
 	}
 
 	public function dimensions(): int {
@@ -40,7 +56,7 @@ final class EmbeddingsClient implements EmbeddingProvider {
 		$response = $this->http->post_json(
 			$this->endpoint,
 			[ 'Authorization' => 'Bearer ' . $this->api_key ],
-			self::build_payload( $this->model, $inputs, $options, $this->supports_input_type )
+			self::build_payload( $this->model, $inputs, $options, $this->supports_input_type, $this->dimension_param, $this->dimensions )
 		);
 
 		$data = $response['data'] ?? [];
@@ -73,11 +89,15 @@ final class EmbeddingsClient implements EmbeddingProvider {
 	 *
 	 * @return array<string, mixed>
 	 */
-	public static function build_payload( string $model, array $inputs, array $options, bool $supports_input_type ): array {
+	public static function build_payload( string $model, array $inputs, array $options, bool $supports_input_type, string $dimension_param = '', int $dimensions = 0 ): array {
 		$payload = [
 			'input' => $inputs,
 			'model' => $model,
 		];
+
+		if ( '' !== $dimension_param && $dimensions > 0 ) {
+			$payload[ $dimension_param ] = $dimensions;
+		}
 
 		$input_type = (string) ( $options['input_type'] ?? '' );
 		if ( $supports_input_type && in_array( $input_type, [ 'query', 'document' ], true ) ) {

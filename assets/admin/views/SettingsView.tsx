@@ -10,7 +10,6 @@ import {
 	SelectControl,
 	Spinner,
 	TextControl,
-	TextareaControl,
 	ToggleControl,
 } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
@@ -21,7 +20,17 @@ import {
 	CatalogProvider,
 	ModelCatalog,
 	Settings,
+	SettingsMeta,
 } from '../api';
+import {
+	AnswersSection,
+	KnowledgeSection,
+	LimitsSection,
+	lockedNotice,
+	PlacementSection,
+	TasksSection,
+	TestConnection,
+} from './SettingsSections';
 
 type PresetKey = 'fast' | 'balanced' | 'quality';
 
@@ -163,6 +172,7 @@ function secretValue( settings: Settings, key: string ): string {
 export function SettingsView() {
 	const [ settings, setSettings ] = useState< Settings | null >( null );
 	const [ catalog, setCatalog ] = useState< ModelCatalog | null >( null );
+	const [ meta, setMeta ] = useState< SettingsMeta | null >( null );
 	const [ saving, setSaving ] = useState( false );
 	const [ showAdvanced, setShowAdvanced ] = useState( false );
 	const [ notice, setNotice ] = useState< {
@@ -176,6 +186,7 @@ export function SettingsView() {
 			.then( ( response ) => {
 				setSettings( response.settings );
 				setCatalog( response.catalog );
+				setMeta( response.meta );
 			} )
 			.catch( ( error: Error ) =>
 				setNotice( { status: 'error', message: error.message } )
@@ -244,6 +255,8 @@ export function SettingsView() {
 		try {
 			const response = await adminApi.saveSettings( settings );
 			setSettings( response.settings );
+			setCatalog( response.catalog );
+			setMeta( response.meta );
 			setNotice( {
 				status: 'success',
 				message: __( 'Settings saved.', 'alpha-chat' ),
@@ -257,7 +270,7 @@ export function SettingsView() {
 		}
 	}
 
-	if ( ! settings || ! catalog ) {
+	if ( ! settings || ! catalog || ! meta ) {
 		return (
 			<div className="alpha-chat-settings__loading">
 				<Spinner />
@@ -300,6 +313,7 @@ export function SettingsView() {
 					{ notice.message }
 				</Notice>
 			) }
+			{ lockedNotice( meta ) }
 
 			<Section
 				title={ __( 'Quick preset', 'alpha-chat' ) }
@@ -411,7 +425,7 @@ export function SettingsView() {
 							}
 						} }
 						help={ __(
-							'Independent of chat. Reindex the knowledge base after changing provider or model.',
+							'Independent of chat. Keyword search needs no key. After a change, posts are learned again in the background and Chat keeps answering from the old passages until that is done.',
 							'alpha-chat'
 						) }
 					/>
@@ -488,6 +502,72 @@ export function SettingsView() {
 							}
 						/>
 					) }
+				<TestConnection
+					settings={ settings }
+					catalog={ catalog }
+					meta={ meta }
+					onCatalog={ ( next, models ) => {
+						setCatalog( next );
+						setMeta( { ...meta, models } );
+					} }
+				/>
+			</Section>
+
+			<Section
+				title={ __( 'How Chat answers', 'alpha-chat' ) }
+				description={ __(
+					'Built-in rules keep answers short, grounded in your content and aimed at the visitor. Adjust them here.',
+					'alpha-chat'
+				) }
+			>
+				<AnswersSection
+					settings={ settings }
+					meta={ meta }
+					update={ update }
+				/>
+			</Section>
+
+			<Section
+				title={ __( 'Models for each job', 'alpha-chat' ) }
+				description={ __(
+					'Answers use the chat model above. Smaller jobs can run on a cheaper model, or on none.',
+					'alpha-chat'
+				) }
+			>
+				<TasksSection
+					settings={ settings }
+					meta={ meta }
+					update={ update }
+					catalog={ catalog }
+				/>
+			</Section>
+
+			<Section
+				title={ __( 'Knowledge', 'alpha-chat' ) }
+				description={ __(
+					'What Chat learns from. Passages are kept current by a check every 30 minutes.',
+					'alpha-chat'
+				) }
+			>
+				<KnowledgeSection
+					settings={ settings }
+					meta={ meta }
+					update={ update }
+				/>
+			</Section>
+
+			<Section
+				title={ __( 'Limits and privacy', 'alpha-chat' ) }
+				description={ __(
+					'Caps that keep a public chat affordable, and how long conversations are kept.',
+					'alpha-chat'
+				) }
+			>
+				<LimitsSection
+					settings={ settings }
+					meta={ meta }
+					update={ update }
+				/>
 			</Section>
 
 			<Section title={ __( 'Behavior', 'alpha-chat' ) }>
@@ -511,7 +591,7 @@ export function SettingsView() {
 							update( 'show_launcher', value )
 						}
 						help={ __(
-							'Off = fastest site. Chat loads only on pages with the block or [alpha_chat].',
+							'Off = fastest site. Chat loads only on pages with the block or [alpha_chat]. On: choose the pages under Launcher.',
 							'alpha-chat'
 						) }
 					/>
@@ -543,13 +623,6 @@ export function SettingsView() {
 						) }
 					/>
 				</div>
-				<TextareaControl
-					__nextHasNoMarginBottom
-					label={ __( 'System prompt', 'alpha-chat' ) }
-					value={ settings.system_prompt }
-					onChange={ ( value ) => update( 'system_prompt', value ) }
-					rows={ 3 }
-				/>
 				<div className="alpha-chat-grid-2">
 					<TextControl
 						label={ __( 'Welcome message', 'alpha-chat' ) }
@@ -616,6 +689,13 @@ export function SettingsView() {
 						'alpha-chat'
 					) }
 				/>
+				{ settings.show_launcher && (
+					<PlacementSection
+						settings={ settings }
+						meta={ meta }
+						update={ update }
+					/>
+				) }
 				<div className="alpha-chat-devices">
 					<p className="alpha-chat-devices__label">
 						{ __( 'Show the button on', 'alpha-chat' ) }
@@ -713,7 +793,7 @@ export function SettingsView() {
 			<Section
 				title={ __( 'Contact form', 'alpha-chat' ) }
 				description={ __(
-					'Shows a "still need help?" button after the first exchange, collecting email + message.',
+					"Talk to a person: a button under the chat that sends the visitor's email, an optional note and the whole conversation to you.",
 					'alpha-chat'
 				) }
 			>

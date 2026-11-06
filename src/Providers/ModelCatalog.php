@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Providers;
@@ -7,9 +8,10 @@ final class ModelCatalog {
 
 	/** @var array<string, string> */
 	private const RETIRED_CHAT_MODELS = [
-		'gpt-5.4-mini' => 'gpt-5.6-luna',
-		'gpt-5.4'      => 'gpt-5.6-sol',
-		'gpt-4.1'      => 'gpt-5.6-terra',
+		'gpt-5.4-mini'      => 'gpt-5.6-luna',
+		'gpt-5.4'           => 'gpt-5.6-sol',
+		'gpt-4.1'           => 'gpt-5.6-terra',
+		'deepseek-v4-flash' => 'deepseek-flash',
 	];
 
 	/**
@@ -38,14 +40,17 @@ final class ModelCatalog {
 					__( 'OpenAI', 'alpha-chat' ),
 					'openai_api_key',
 					[
-						[ 'id' => 'gpt-5.6-luna', 'label' => __( 'GPT-5.6 Luna · fast, cheap', 'alpha-chat' ) ],
-						[ 'id' => 'gpt-5.6-terra', 'label' => __( 'GPT-5.6 Terra · balanced', 'alpha-chat' ) ],
-						[ 'id' => 'gpt-5.6-sol', 'label' => __( 'GPT-5.6 Sol · highest quality', 'alpha-chat' ) ],
+						[ 'id' => 'gpt-6-luna', 'label' => __( 'GPT-6 Luna · fast, cheap', 'alpha-chat' ) ],
+						[ 'id' => 'gpt-6.1-sol', 'label' => __( 'GPT-6.1 Sol · balanced', 'alpha-chat' ) ],
+						[ 'id' => 'gpt-6-astra', 'label' => __( 'GPT-6 Astra · most capable', 'alpha-chat' ) ],
+						[ 'id' => 'gpt-5.6-luna', 'label' => __( 'GPT-5.6 Luna · previous', 'alpha-chat' ) ],
+						[ 'id' => 'gpt-5.6-terra', 'label' => __( 'GPT-5.6 Terra · previous', 'alpha-chat' ) ],
+						[ 'id' => 'gpt-5.6-sol', 'label' => __( 'GPT-5.6 Sol · previous', 'alpha-chat' ) ],
 					],
 					[
-						'fast'     => [ 'chat_model' => 'gpt-5.6-luna', 'temperature' => 0.3, 'max_response_tokens' => 600, 'reasoning_effort' => 'low' ],
-						'balanced' => [ 'chat_model' => 'gpt-5.6-terra', 'temperature' => 0.7, 'max_response_tokens' => 800, 'reasoning_effort' => 'low' ],
-						'quality'  => [ 'chat_model' => 'gpt-5.6-sol', 'temperature' => 0.7, 'max_response_tokens' => 1500, 'reasoning_effort' => 'low' ],
+						'fast'     => [ 'chat_model' => 'gpt-6-luna', 'temperature' => 0.3, 'max_response_tokens' => 600, 'reasoning_effort' => 'low' ],
+						'balanced' => [ 'chat_model' => 'gpt-6.1-sol', 'temperature' => 0.7, 'max_response_tokens' => 800, 'reasoning_effort' => 'low' ],
+						'quality'  => [ 'chat_model' => 'gpt-6-astra', 'temperature' => 0.7, 'max_response_tokens' => 1500, 'reasoning_effort' => 'low' ],
 					],
 				),
 				self::provider(
@@ -53,14 +58,18 @@ final class ModelCatalog {
 					__( 'Anthropic', 'alpha-chat' ),
 					'anthropic_api_key',
 					[
-						[ 'id' => 'claude-haiku-4-5', 'label' => __( 'Claude Haiku 4.5 · fast, cheap', 'alpha-chat' ) ],
-						[ 'id' => 'claude-sonnet-4-6', 'label' => __( 'Claude Sonnet 4.6 · balanced', 'alpha-chat' ) ],
-						[ 'id' => 'claude-opus-4-7', 'label' => __( 'Claude Opus 4.7 · highest quality', 'alpha-chat' ) ],
+						[ 'id' => 'claude-haiku-5-5', 'label' => __( 'Claude Haiku 5.5 · fast, cheap', 'alpha-chat' ) ],
+						[ 'id' => 'claude-sonnet-5-5', 'label' => __( 'Claude Sonnet 5.5 · balanced', 'alpha-chat' ) ],
+						[ 'id' => 'claude-opus-5-5', 'label' => __( 'Claude Opus 5.5 · highest quality', 'alpha-chat' ) ],
+						[ 'id' => 'claude-fable-5-1', 'label' => __( 'Claude Fable 5.1 · deepest reasoning', 'alpha-chat' ) ],
+						[ 'id' => 'claude-haiku-4-5', 'label' => __( 'Claude Haiku 4.5 · previous', 'alpha-chat' ) ],
+						[ 'id' => 'claude-sonnet-4-6', 'label' => __( 'Claude Sonnet 4.6 · previous', 'alpha-chat' ) ],
+						[ 'id' => 'claude-opus-4-7', 'label' => __( 'Claude Opus 4.7 · previous', 'alpha-chat' ) ],
 					],
 					[
-						'fast'     => [ 'chat_model' => 'claude-haiku-4-5', 'temperature' => 0.3, 'max_response_tokens' => 600, 'reasoning_effort' => 'low' ],
-						'balanced' => [ 'chat_model' => 'claude-sonnet-4-6', 'temperature' => 0.7, 'max_response_tokens' => 800, 'reasoning_effort' => 'low' ],
-						'quality'  => [ 'chat_model' => 'claude-opus-4-7', 'temperature' => 0.7, 'max_response_tokens' => 1500, 'reasoning_effort' => 'low' ],
+						'fast'     => [ 'chat_model' => 'claude-haiku-5-5', 'temperature' => 0.3, 'max_response_tokens' => 600, 'reasoning_effort' => 'low' ],
+						'balanced' => [ 'chat_model' => 'claude-sonnet-5-5', 'temperature' => 0.7, 'max_response_tokens' => 800, 'reasoning_effort' => 'low' ],
+						'quality'  => [ 'chat_model' => 'claude-opus-5-5', 'temperature' => 0.7, 'max_response_tokens' => 1500, 'reasoning_effort' => 'low' ],
 					],
 				),
 				self::provider(
@@ -82,17 +91,25 @@ final class ModelCatalog {
 					__( 'DeepSeek', 'alpha-chat' ),
 					'deepseek_api_key',
 					[
-						[ 'id' => 'deepseek-v4-flash', 'label' => __( 'DeepSeek V4 Flash · fast', 'alpha-chat' ) ],
+						[ 'id' => 'deepseek-flash', 'label' => __( 'DeepSeek V4.1 Flash · fast', 'alpha-chat' ) ],
 						[ 'id' => 'deepseek-v4-pro', 'label' => __( 'DeepSeek V4 Pro · quality', 'alpha-chat' ) ],
 					],
 					[
-						'fast'     => [ 'chat_model' => 'deepseek-v4-flash', 'temperature' => 0.3, 'max_response_tokens' => 600, 'reasoning_effort' => 'low' ],
-						'balanced' => [ 'chat_model' => 'deepseek-v4-flash', 'temperature' => 0.7, 'max_response_tokens' => 800, 'reasoning_effort' => 'low' ],
+						'fast'     => [ 'chat_model' => 'deepseek-flash', 'temperature' => 0.3, 'max_response_tokens' => 600, 'reasoning_effort' => 'low' ],
+						'balanced' => [ 'chat_model' => 'deepseek-flash', 'temperature' => 0.7, 'max_response_tokens' => 800, 'reasoning_effort' => 'low' ],
 						'quality'  => [ 'chat_model' => 'deepseek-v4-pro', 'temperature' => 0.7, 'max_response_tokens' => 1500, 'reasoning_effort' => 'low' ],
 					],
 				),
 			],
 			'embeddings' => [
+				[
+					'id'         => 'keyword',
+					'label'      => __( 'Keyword search', 'alpha-chat' ),
+					'secret_key' => '',
+					'models'     => [
+						[ 'id' => 'keyword', 'label' => __( 'Keyword search · no extra key, less forgiving with wording', 'alpha-chat' ) ],
+					],
+				],
 				[
 					'id'         => 'openai',
 					'label'      => __( 'OpenAI', 'alpha-chat' ),
@@ -120,6 +137,14 @@ final class ModelCatalog {
 				[ 'id' => 'high', 'label' => __( 'High · slower, more tokens', 'alpha-chat' ) ],
 			],
 		];
+
+		// Providers with a saved key list their own newest models (see ModelDirectory).
+		foreach ( $catalog['providers'] as $index => $provider ) {
+			$live = ModelDirectory::models( $provider['id'] );
+			if ( null !== $live ) {
+				$catalog['providers'][ $index ]['models'] = $live;
+			}
+		}
 
 		/**
 		 * Filter the model catalog used by settings and the admin UI.

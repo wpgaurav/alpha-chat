@@ -39,6 +39,7 @@ type ChatResponse = {
 	reply: string;
 	flagged?: boolean;
 	sources: Source[];
+	token?: string;
 };
 
 type Position = 'left' | 'center' | 'right';
@@ -127,6 +128,7 @@ type ClientData = {
 	contactFormEnabled: boolean;
 	contactCtaLabel: string;
 	contactSuccessMessage: string;
+	messageMaxChars?: number;
 	strings: {
 		send: string;
 		typing: string;
@@ -137,6 +139,10 @@ type ClientData = {
 		messageLabel: string;
 		cancel: string;
 		submit: string;
+		noteLabel?: string;
+		transcriptNote?: string;
+		close?: string;
+		dialogLabel?: string;
 	};
 };
 
@@ -147,6 +153,57 @@ declare global {
 }
 
 const THREAD_KEY = 'alpha-chat-thread';
+// The conversation's token, issued by the server with the first reply. Only its hash is stored
+// there, and without it a conversation cannot be continued or attached to a contact message.
+const TOKEN_KEY = 'alpha-chat-token';
+
+function readStored( key: string ): string | null {
+	try {
+		return window.localStorage.getItem( key );
+	} catch {
+		return null;
+	}
+}
+
+function writeStored( key: string, value: string | null ): void {
+	try {
+		if ( value ) {
+			window.localStorage.setItem( key, value );
+		} else {
+			window.localStorage.removeItem( key );
+		}
+	} catch {
+		/* ignore */
+	}
+}
+
+/**
+ * A field people never see or fill. Bots that fill every input are answered politely and
+ * never reach the AI provider or the inbox.
+ * @param root0
+ * @param root0.value
+ * @param root0.onChange
+ */
+function Honeypot( {
+	value,
+	onChange,
+}: {
+	value: string;
+	onChange: ( value: string ) => void;
+} ) {
+	return (
+		<input
+			type="text"
+			name="website"
+			className="hp"
+			tabIndex={ -1 }
+			autoComplete="off"
+			aria-hidden="true"
+			value={ value }
+			onChange={ ( event ) => onChange( event.target.value ) }
+		/>
+	);
+}
 
 function uid(): string {
 	return `${ Date.now() }-${ Math.random().toString( 36 ).slice( 2, 8 ) }`;
@@ -380,6 +437,7 @@ async function sendChatJson(
 				sources: Array.isArray( data.sources )
 					? ( data.sources as Source[] )
 					: [],
+				token: typeof data.token === 'string' ? data.token : undefined,
 			};
 		}
 
@@ -450,6 +508,7 @@ async function sendChatStream(
 				sources: Array.isArray( data.sources )
 					? ( data.sources as Source[] )
 					: [],
+				token: typeof data.token === 'string' ? data.token : undefined,
 			};
 		}
 
@@ -493,6 +552,7 @@ async function sendChatStream(
 				reply?: string;
 				sources?: Source[];
 				flagged?: boolean;
+				token?: string;
 			} = {};
 			try {
 				body = JSON.parse( item.data ) as typeof body;
@@ -511,6 +571,7 @@ async function sendChatStream(
 					reply: body.reply,
 					sources: body.sources ?? [],
 					flagged: body.flagged,
+					token: body.token,
 				};
 			}
 		}
@@ -656,17 +717,22 @@ function SourceCards( { sources }: { sources: Source[] } ) {
 function ContactForm( {
 	client,
 	threadUuid,
+	token,
 	onDone,
 	onCancel,
 }: {
 	client: ClientData;
 	threadUuid: string | null;
+	token: string | null;
 	onDone: ( message: string ) => void;
 	onCancel: () => void;
 } ) {
 	const [ name, setName ] = useState( '' );
 	const [ email, setEmail ] = useState( '' );
 	const [ message, setMessage ] = useState( '' );
+	const [ trap, setTrap ] = useState( '' );
+	// With the conversation attached, the transcript says what they need; a note is optional.
+	const attached = Boolean( threadUuid && token );
 	const [ busy, setBusy ] = useState( false );
 	const [ err, setErr ] = useState< string | null >( null );
 
@@ -686,6 +752,8 @@ function ContactForm( {
 					email,
 					message,
 					thread: threadUuid,
+					token,
+					website: trap,
 				} ),
 			} );
 
@@ -727,6 +795,12 @@ function ContactForm( {
 			<div className="contact-form__title">
 				{ client.contactCtaLabel }
 			</div>
+			{ attached && client.strings.transcriptNote && (
+				<p className="contact-form__note">
+					{ client.strings.transcriptNote }
+				</p>
+			) }
+			<Honeypot value={ trap } onChange={ setTrap } />
 			<input
 				type="text"
 				placeholder={ client.strings.nameLabel }
@@ -744,11 +818,16 @@ function ContactForm( {
 				required
 			/>
 			<textarea
-				placeholder={ client.strings.messageLabel }
+				placeholder={
+					attached && client.strings.noteLabel
+						? client.strings.noteLabel
+						: client.strings.messageLabel
+				}
 				value={ message }
 				onChange={ ( event ) => setMessage( event.target.value ) }
 				rows={ 3 }
-				required
+				maxLength={ 4000 }
+				required={ ! attached }
 			/>
 			{ err && <div className="error">{ err }</div> }
 			<div className="contact-form__actions">
@@ -764,7 +843,10 @@ function ContactForm( {
 					type="submit"
 					className="contact-form__submit"
 					disabled={
-						busy || ! name.trim() || ! email || ! message.trim()
+						busy ||
+						! name.trim() ||
+						! email ||
+						( ! attached && ! message.trim() )
 					}
 				>
 					{ client.strings.submit }
@@ -788,13 +870,18 @@ function ChatPanel( {
 	const [ busy, setBusy ] = useState( false );
 	const [ error, setError ] = useState< string | null >( null );
 	const [ showContact, setShowContact ] = useState( false );
-	const [ threadUuid, setThreadUuid ] = useState< string | null >( () => {
-		try {
-			return window.localStorage.getItem( THREAD_KEY );
-		} catch {
-			return null;
-		}
-	} );
+	const [ threadUuid, setThreadUuid ] = useState< string | null >( () =>
+		readStored( THREAD_KEY )
+	);
+	const [ token, setToken ] = useState< string | null >( () =>
+		readStored( TOKEN_KEY )
+	);
+	const [ trap, setTrap ] = useState( '' );
+	const inputRef = useRef< HTMLTextAreaElement | null >( null );
+
+	useEffect( () => {
+		inputRef.current?.focus();
+	}, [] );
 	const scrollRef = useRef< HTMLDivElement | null >( null );
 
 	useEffect( () => {
@@ -825,6 +912,8 @@ function ChatPanel( {
 		const payload = {
 			message: trimmed,
 			thread: threadUuid,
+			token,
+			website: trap,
 			origin_url: window.location.href.split( '#' )[ 0 ],
 			origin_title: document.title,
 		};
@@ -878,11 +967,11 @@ function ChatPanel( {
 			}
 			if ( data.thread_uuid ) {
 				setThreadUuid( data.thread_uuid );
-				try {
-					window.localStorage.setItem( THREAD_KEY, data.thread_uuid );
-				} catch {
-					/* ignore */
-				}
+				writeStored( THREAD_KEY, data.thread_uuid );
+			}
+			if ( data.token ) {
+				setToken( data.token );
+				writeStored( TOKEN_KEY, data.token );
 			}
 			setMessages( ( current ) =>
 				current.map( ( item ) =>
@@ -918,11 +1007,9 @@ function ChatPanel( {
 
 	function reset() {
 		setThreadUuid( null );
-		try {
-			window.localStorage.removeItem( THREAD_KEY );
-		} catch {
-			/* ignore */
-		}
+		setToken( null );
+		writeStored( THREAD_KEY, null );
+		writeStored( TOKEN_KEY, null );
 		setMessages( [
 			{ id: uid(), role: 'assistant', content: client.welcomeMessage },
 		] );
@@ -931,8 +1018,11 @@ function ChatPanel( {
 	}
 
 	const hasExchange = messages.length > 1;
+	// Also offered after an error: a spent budget or a full conversation points here.
 	const showContactCta =
-		client.contactFormEnabled && hasExchange && ! showContact;
+		client.contactFormEnabled &&
+		( hasExchange || Boolean( error ) ) &&
+		! showContact;
 
 	return (
 		<>
@@ -954,8 +1044,8 @@ function ChatPanel( {
 							type="button"
 							className="header__btn header__close"
 							onClick={ onClose }
-							aria-label="Close"
-							title="Close"
+							aria-label={ client.strings.close || 'Close' }
+							title={ client.strings.close || 'Close' }
 						>
 							<CloseIcon />
 						</button>
@@ -963,7 +1053,12 @@ function ChatPanel( {
 				</div>
 			</div>
 
-			<div className="log" ref={ scrollRef }>
+			<div
+				className="log"
+				ref={ scrollRef }
+				aria-live="polite"
+				aria-busy={ busy }
+			>
 				{ messages.map( ( m ) => (
 					<div key={ m.id } className={ `msg is-${ m.role }` }>
 						<div className="bubble">
@@ -1004,6 +1099,7 @@ function ChatPanel( {
 					<ContactForm
 						client={ client }
 						threadUuid={ threadUuid }
+						token={ token }
 						onDone={ ( msg ) => {
 							setShowContact( false );
 							setMessages( ( c ) => [
@@ -1023,10 +1119,14 @@ function ChatPanel( {
 					send( input );
 				} }
 			>
+				<Honeypot value={ trap } onChange={ setTrap } />
 				<textarea
+					ref={ inputRef }
 					className="form__input"
 					value={ input }
 					placeholder={ client.strings.input }
+					aria-label={ client.strings.input }
+					maxLength={ client.messageMaxChars || undefined }
 					rows={ 1 }
 					onChange={ ( event ) => setInput( event.target.value ) }
 					onKeyDown={ ( event ) => {
@@ -1058,10 +1158,30 @@ function FloatingWidget( { client }: { client: ClientData } ) {
 		...offsetVars( client.launcherOffset ),
 	} as React.CSSProperties;
 
+	useEffect( () => {
+		if ( ! open ) {
+			return undefined;
+		}
+		const onKey = ( event: KeyboardEvent ) => {
+			if ( event.key === 'Escape' ) {
+				setOpen( false );
+			}
+		};
+		document.addEventListener( 'keydown', onKey );
+		return () => document.removeEventListener( 'keydown', onKey );
+	}, [ open ] );
+
 	return (
 		<div className="root" style={ rootStyle }>
 			{ open && (
-				<div className={ `panel pos-${ position }` }>
+				<div
+					className={ `panel pos-${ position }` }
+					role="dialog"
+					aria-modal="false"
+					aria-label={
+						client.strings.dialogLabel || client.brandName || 'Chat'
+					}
+				>
 					<ChatPanel
 						client={ client }
 						onClose={ () => setOpen( false ) }

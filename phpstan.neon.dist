@@ -11,6 +11,8 @@ parameters:
     bootstrapFiles:
         - vendor/autoload.php
         - tests/phpstan-bootstrap.php
+    scanFiles:
+        - tests/stubs/integrations.php
     treatPhpDocTypesAsCertain: false
 
 includes:

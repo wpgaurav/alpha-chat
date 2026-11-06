@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-06
+
+Brings over the chat engine improvements built in Core Support's Chat module. Live chat
+and cross-domain embedding are not part of this release.
+
+### Added
+- **How Chat answers.** Built-in answer rules (answer first, copy names and numbers
+  exactly, numbered steps, no promises the content doesn't make) with choices for answer
+  length, topic scope (site, only the site's content, or anything with the site first),
+  clarifying questions and pointing to the contact form, plus up to 20 rules of your own.
+- **Models for each job.** Follow-up questions, conversation titles and unanswered-question
+  summaries can each run on their own model and thinking level, or on no model.
+- **Limits.** A cap on message length, questions per conversation, and a daily token budget
+  (UTC) after which Chat rests and offers the contact form. A hidden honeypot field turns
+  bots away before they reach the provider or your inbox. A per-IP limit backs up the
+  per-conversation one.
+- **Talk to a person.** The contact form now sends the whole conversation and the page it
+  started on, and the note becomes optional when a conversation is attached.
+- **Retention and privacy.** Conversations older than the retention period are deleted
+  daily, and Tools → Export/Erase Personal Data cover contact messages and the
+  conversations visitors attached.
+- **Knowledge.** Post types can be learned automatically. Passages split at H2/H3
+  headings and start with the post title; excerpts, terms and custom fields (ACF and
+  registered meta) are learned too, and WooCommerce, FluentCart and EDD products get
+  their prices, options and license terms. A check every 30 minutes learns only what
+  changed. Password-protected posts are never learned.
+- **Better search.** Meaning and keyword rankings are fused, vectors are stored at 512
+  dimensions and cached, and a **keyword search** mode works without an embeddings key.
+  Changing the search model relearns in the background while Chat keeps answering.
+- **Test connection** and **live model lists** read from each provider with a key.
+- **Insights.** Questions Chat could not answer, with an optional daily AI summary that
+  groups them into topics, each with a page to write.
+- **Launcher placement.** Every page, the home page, the blog, single posts of chosen
+  types, extra paths and excluded paths.
+- **Keys sealed** with the site's salts, and any setting can come from `ALPHA_CHAT_CONFIG`
+  in wp-config.php.
+
+### Changed
+- Conversations are owned by a token the server issues with the first reply, not by IP
+  address and user agent. Open conversations from before the update start over once.
+- The widget panel is a labelled dialog that Escape closes, with a live region for replies.
+- New default models: GPT-6 Luna, Claude 5.5 family.
+- Existing sites keep conversations forever and have no daily token budget until they set
+  one; new installs default to 180 days and 500,000 tokens a day.
+
+### Fixed
+- The "was this source used" check compared word-set values instead of keys, so sources
+  were never matched to the reply.
+- Client IPs: CF-Connecting-IP is trusted only from Cloudflare's edge, and X-Forwarded-For
+  is read before X-Real-IP.
+
 ## [0.5.1] - 2026-08-29
 
 ### Changed

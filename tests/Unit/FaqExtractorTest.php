@@ -48,7 +48,7 @@ final class FaqExtractorTest extends TestCase {
 		$html  = '<details><summary>How do refunds work?</summary><p>Refunds take 7 days.</p></details>';
 		$html .= '<h2>Who are you?</h2><p>The site assistant.</p><h2>Next section</h2><p>Ignore me.</p>';
 
-		$pairs = FaqExtractor::from_page( $html );
+		$pairs     = FaqExtractor::from_page( $html );
 		$questions = array_column( $pairs, 'question' );
 		$this->assertContains( 'How do refunds work?', $questions );
 		$this->assertContains( 'Who are you?', $questions );
@@ -56,14 +56,14 @@ final class FaqExtractorTest extends TestCase {
 	}
 
 	public function test_extracts_rank_math_block_comment(): void {
-		$raw = '<!-- wp:rank-math/faq-block {"questions":[{"id":"faq-question-1","title":"Pricing?","content":"It is free.","visible":true}]} /-->';
+		$raw   = '<!-- wp:rank-math/faq-block {"questions":[{"id":"faq-question-1","title":"Pricing?","content":"It is free.","visible":true}]} /-->';
 		$pairs = FaqExtractor::from_page( '<p>body</p>', $raw );
 		$this->assertSame( 'Pricing?', $pairs[0]['question'] );
 		$this->assertSame( 'It is free.', $pairs[0]['answer'] );
 	}
 
 	public function test_deduplicates_normalized_questions(): void {
-		$html = '<details><summary>What is this?</summary><p>One</p></details><details><summary>what   is this?</summary><p>Two</p></details>';
+		$html  = '<details><summary>What is this?</summary><p>One</p></details><details><summary>what   is this?</summary><p>Two</p></details>';
 		$pairs = FaqExtractor::from_page( $html );
 		$this->assertCount( 1, $pairs );
 		$this->assertSame( 'One', $pairs[0]['answer'] );

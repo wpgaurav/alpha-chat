@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Chat;
@@ -10,6 +11,7 @@ final class ThreadRepository {
 	/** @return array<string, mixed>|null */
 	public function find_by_uuid( string $uuid ): ?array {
 		global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
 				'SELECT * FROM ' . esc_sql( Schema::threads_table() ) . ' WHERE uuid = %s',
@@ -23,6 +25,7 @@ final class ThreadRepository {
 	/** @return array<string, mixed>|null */
 	public function find_by_id( int $id ): ?array {
 		global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
 				'SELECT * FROM ' . esc_sql( Schema::threads_table() ) . ' WHERE id = %d',
@@ -42,6 +45,7 @@ final class ThreadRepository {
 	public function set_title( int $thread_id, string $title, bool $generated = false ): void {
 		global $wpdb;
 
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$wpdb->update(
 			Schema::threads_table(),
 			[
@@ -64,6 +68,7 @@ final class ThreadRepository {
 	public function sync_message_count( int $thread_id ): void {
 		global $wpdb;
 
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$wpdb->query(
 			$wpdb->prepare(
 				'UPDATE ' . esc_sql( Schema::threads_table() ) . ' t
@@ -80,6 +85,7 @@ final class ThreadRepository {
 	public function create( string $session_hash, ?int $user_id = null, string $origin_url = '' ): array {
 		global $wpdb;
 		$uuid = wp_generate_uuid4();
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$wpdb->insert(
 			Schema::threads_table(),
 			[
@@ -105,6 +111,7 @@ final class ThreadRepository {
 		$format  = [ '%s' ];
 
 		if ( $added_messages > 0 ) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 			$wpdb->query(
 				$wpdb->prepare(
 					'UPDATE ' . esc_sql( Schema::threads_table() ) . ' SET message_count = message_count + %d WHERE id = %d',
@@ -119,12 +126,22 @@ final class ThreadRepository {
 			$format[]         = '%s';
 		}
 
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$wpdb->update( Schema::threads_table(), $updates, [ 'id' => $thread_id ], $format, [ '%d' ] );
+	}
+
+	/** Records the email a visitor gave when they asked for a person, for privacy export and erasure. */
+	public function set_visitor_email( int $thread_id, string $email ): void {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
+		$wpdb->update( Schema::threads_table(), [ 'visitor_email' => $email ], [ 'id' => $thread_id ], [ '%s' ], [ '%d' ] );
 	}
 
 	public function delete( int $thread_id ): void {
 		global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$wpdb->delete( Schema::messages_table(), [ 'thread_id' => $thread_id ], [ '%d' ] );
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$wpdb->delete( Schema::threads_table(), [ 'id' => $thread_id ], [ '%d' ] );
 	}
 
@@ -132,6 +149,7 @@ final class ThreadRepository {
 	public function list( int $per_page = 20, int $page = 1 ): array {
 		global $wpdb;
 		$offset = max( 0, ( $page - 1 ) * $per_page );
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$rows   = $wpdb->get_results(
 			$wpdb->prepare(
 				'SELECT * FROM ' . esc_sql( Schema::threads_table() ) . ' ORDER BY updated_at DESC LIMIT %d OFFSET %d',
@@ -151,6 +169,7 @@ final class ThreadRepository {
 
 	public function total(): int {
 		global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		return (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . esc_sql( Schema::threads_table() ) );
 	}
 
@@ -165,6 +184,7 @@ final class ThreadRepository {
 			'uuid'            => (string) $row['uuid'],
 			'user_id'         => null === $row['user_id'] ? null : (int) $row['user_id'],
 			'session_hash'    => (string) $row['session_hash'],
+			'visitor_email'   => (string) ( $row['visitor_email'] ?? '' ),
 			'title'           => (string) $row['title'],
 			'title_generated' => ! empty( $row['title_generated'] ),
 			'origin_url'      => (string) ( $row['origin_url'] ?? '' ),

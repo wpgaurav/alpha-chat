@@ -348,6 +348,8 @@ svg {
 	padding: 0.8rem;
 }
 .contact-form__title { font-weight: 600; font-size: 14px; }
+.contact-form__note { margin: 0; font-size: 12px; opacity: 0.75; }
+.hp { position: absolute !important; left: -10000px !important; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
 .contact-form input,
 .contact-form textarea {
 	font: inherit;

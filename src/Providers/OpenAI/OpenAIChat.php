@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Providers\OpenAI;
@@ -16,7 +17,7 @@ final class OpenAIChat implements LLMProvider {
 	public function __construct(
 		HttpClient $http,
 		string $api_key,
-		string $model = 'gpt-5.6-luna',
+		string $model = 'gpt-6-luna',
 	) {
 		$this->client = new ChatCompletionsClient(
 			$http,

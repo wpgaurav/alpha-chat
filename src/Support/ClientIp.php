@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Support;
@@ -15,13 +16,17 @@ final class ClientIp {
 
 	/**
 	 * Headers consulted, in priority order, when the peer is a trusted proxy.
+	 * CF-Connecting-IP is believed only from a Cloudflare edge: another trusted
+	 * proxy usually passes it through untouched, so a caller could set it. Such a
+	 * proxy appends to X-Forwarded-For, which is read before X-Real-IP for the
+	 * same reason.
 	 *
 	 * @var list<string>
 	 */
 	private const FORWARD_HEADERS = [
 		'HTTP_CF_CONNECTING_IP',
-		'HTTP_X_REAL_IP',
 		'HTTP_X_FORWARDED_FOR',
+		'HTTP_X_REAL_IP',
 	];
 
 	/**
@@ -78,6 +83,9 @@ final class ClientIp {
 		}
 
 		foreach ( self::FORWARD_HEADERS as $header ) {
+			if ( 'HTTP_CF_CONNECTING_IP' === $header && ! self::from_cloudflare( $remote ) ) {
+				continue;
+			}
 			$value = self::server( $header );
 			if ( '' === $value ) {
 				continue;
@@ -114,6 +122,20 @@ final class ClientIp {
 		return '';
 	}
 
+	/** Whether the peer is one of Cloudflare's edges, and those are trusted. */
+	private static function from_cloudflare( string $ip ): bool {
+		if ( ! (bool) apply_filters( 'alpha_chat_trust_cloudflare', true ) ) {
+			return false;
+		}
+		foreach ( self::CLOUDFLARE_RANGES as $range ) {
+			if ( self::matches( $ip, $range ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
 	private static function is_trusted_proxy( string $ip ): bool {
 		if ( '' === $ip ) {
 			return false;
@@ -141,8 +163,8 @@ final class ClientIp {
 	public static function trusted_proxies(): array {
 		$configured = [];
 
-		if ( defined( 'ALPHA_CHAT_TRUSTED_PROXIES' ) ) {
-			$constant = constant( 'ALPHA_CHAT_TRUSTED_PROXIES' );
+		if ( defined( 'CORE_SUPPORT_TRUSTED_PROXIES' ) ) {
+			$constant = constant( 'CORE_SUPPORT_TRUSTED_PROXIES' );
 			if ( is_string( $constant ) ) {
 				$configured = explode( ',', $constant );
 			} elseif ( is_array( $constant ) ) {
@@ -155,7 +177,7 @@ final class ClientIp {
 		 *
 		 * Enabled by default so sites behind Cloudflare get real visitor
 		 * addresses without configuration. Return false to require an explicit
-		 * ALPHA_CHAT_TRUSTED_PROXIES list instead.
+		 * CORE_SUPPORT_TRUSTED_PROXIES list instead.
 		 *
 		 * @param bool $trust Whether to trust Cloudflare edge addresses.
 		 */
@@ -253,6 +275,6 @@ final class ClientIp {
 
 		$raw = sanitize_text_field( wp_unslash( $_SERVER[ $key ] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotValidated
 
-		return is_string( $raw ) ? $raw : '';
+		return $raw;
 	}
 }

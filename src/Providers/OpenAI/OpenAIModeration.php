@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Providers\OpenAI;
@@ -13,7 +14,8 @@ final class OpenAIModeration implements ModerationProvider {
 	public function __construct(
 		private readonly HttpClient $http,
 		private readonly string $api_key,
-	) {}
+	) {
+	}
 
 	public function id(): string {
 		return 'openai';

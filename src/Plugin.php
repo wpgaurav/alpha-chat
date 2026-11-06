@@ -9,6 +9,9 @@ use AlphaChat\Admin\PostRowActions;
 use AlphaChat\Block\BlockRegistrar;
 use AlphaChat\Chat\ChatService;
 use AlphaChat\Chat\ContactRepository;
+use AlphaChat\Chat\Gaps;
+use AlphaChat\Chat\Handoff;
+use AlphaChat\Chat\Privacy;
 use AlphaChat\Chat\FaqImporter;
 use AlphaChat\Chat\FaqRepository;
 use AlphaChat\Chat\MessageRepository;
@@ -18,11 +21,15 @@ use AlphaChat\Frontend\WidgetLoader;
 use AlphaChat\Http\HttpClient;
 use AlphaChat\KnowledgeBase\Indexer;
 use AlphaChat\KnowledgeBase\PostHooks;
+use AlphaChat\KnowledgeBase\Sweep;
 use AlphaChat\Licensing\LicenseManager;
+use AlphaChat\Providers\ModelDirectory;
 use AlphaChat\Providers\ProviderFactory;
+use AlphaChat\REST\AiController;
 use AlphaChat\REST\ChatController;
 use AlphaChat\REST\ContactController;
 use AlphaChat\REST\FaqController;
+use AlphaChat\REST\InsightsController;
 use AlphaChat\REST\KnowledgeBaseController;
 use AlphaChat\REST\LogsController;
 use AlphaChat\REST\RouteRegistrar;
@@ -70,6 +77,27 @@ final class Plugin {
 		$this->container->get( WidgetLoader::class )->register();
 		$this->container->get( LicenseManager::class )->register();
 		$this->container->get( ThreadTitler::class )->register();
+		$this->container->get( Sweep::class )->register();
+		$this->container->get( Gaps::class )->register();
+		$this->container->get( Privacy::class )->register();
+		ModelDirectory::register();
+
+		// API keys saved in plain text before 0.6.0 are sealed once.
+		if ( '1' !== get_option( 'alpha_chat_secrets_sealed' ) ) {
+			SettingsRepository::seal_stored_secrets();
+			update_option( 'alpha_chat_secrets_sealed', '1', true );
+		}
+
+		// After an upgrade, or a search model change made while Chat was off.
+		$scheduler = $this->container->get( ReindexScheduler::class );
+		$settings  = $this->container->get( SettingsRepository::class );
+		add_action(
+			'init',
+			static function () use ( $scheduler, $settings ): void {
+				$scheduler->maybe_relearn( (bool) $settings->get( 'chat_enabled', true ) );
+			},
+			30
+		);
 
 		// Keep the log table bounded. Hooked to the daily WordPress event rather
 		// than pruning on every write, which would add a DELETE to each failure.
@@ -174,6 +202,53 @@ final class Plugin {
 			static fn ( Container $c ) => new PostHooks(
 				$c->get( Indexer::class ),
 				$c->get( ReindexScheduler::class ),
+				$c->get( SettingsRepository::class ),
+			),
+		);
+
+		$c->set(
+			Sweep::class,
+			static fn ( Container $c ) => new Sweep(
+				$c->get( Indexer::class ),
+				$c->get( SettingsRepository::class ),
+			),
+		);
+
+		$c->set(
+			Gaps::class,
+			static fn ( Container $c ) => new Gaps(
+				$c->get( ProviderFactory::class ),
+				$c->get( SettingsRepository::class ),
+				$c->get( Logger::class ),
+			),
+		);
+
+		$c->set(
+			Privacy::class,
+			static fn ( Container $c ) => new Privacy(
+				$c->get( SettingsRepository::class ),
+				$c->get( MessageRepository::class ),
+			),
+		);
+
+		$c->set(
+			Handoff::class,
+			static fn ( Container $c ) => new Handoff(
+				$c->get( ThreadRepository::class ),
+				$c->get( MessageRepository::class ),
+			),
+		);
+
+		$c->set(
+			AiController::class,
+			static fn ( Container $c ) => new AiController( $c->get( SettingsRepository::class ) ),
+		);
+
+		$c->set(
+			InsightsController::class,
+			static fn ( Container $c ) => new InsightsController(
+				$c->get( Gaps::class ),
+				$c->get( SettingsRepository::class ),
 			),
 		);
 
@@ -213,6 +288,7 @@ final class Plugin {
 			static fn ( Container $c ) => new ChatController(
 				$c->get( ChatService::class ),
 				$c->get( SettingsRepository::class ),
+				$c->get( ThreadRepository::class ),
 			),
 		);
 
@@ -237,6 +313,7 @@ final class Plugin {
 			static fn ( Container $c ) => new ContactController(
 				$c->get( ContactRepository::class ),
 				$c->get( SettingsRepository::class ),
+				$c->get( Handoff::class ),
 			),
 		);
 

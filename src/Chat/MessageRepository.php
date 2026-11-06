@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Chat;
@@ -14,6 +15,7 @@ final class MessageRepository {
 	 */
 	public function append( int $thread_id, string $role, string $content, int $token_count = 0, array $metadata = [] ): array {
 		global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$wpdb->insert(
 			Schema::messages_table(),
 			[
@@ -39,17 +41,39 @@ final class MessageRepository {
 		];
 	}
 
-	/** @return list<array<string, mixed>> */
+	/**
+	 * The latest $limit messages of a thread, oldest first. Prompt history, the resumed widget and
+	 * the handoff transcript all need the end of a long conversation, not its start.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
 	public function for_thread( int $thread_id, int $limit = 50 ): array {
+		return array_reverse( $this->read( $thread_id, $limit, 'DESC' ) );
+	}
+
+	/**
+	 * The first $limit messages of a thread, oldest first, such as the opening exchange a title is
+	 * written from.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function first_in_thread( int $thread_id, int $limit ): array {
+		return $this->read( $thread_id, $limit, 'ASC' );
+	}
+
+	/**
+	 * @param 'ASC'|'DESC' $order
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function read( int $thread_id, int $limit, string $order ): array {
 		global $wpdb;
-		$rows = $wpdb->get_results(
-			$wpdb->prepare(
-				'SELECT * FROM ' . esc_sql( Schema::messages_table() ) . ' WHERE thread_id = %d ORDER BY id ASC LIMIT %d',
-				$thread_id,
-				$limit
-			),
-			ARRAY_A
-		);
+		$limit = max( 1, $limit );
+		$query = 'DESC' === $order
+			? $wpdb->prepare( 'SELECT * FROM %i WHERE thread_id = %d ORDER BY id DESC LIMIT %d', Schema::messages_table(), $thread_id, $limit )
+			: $wpdb->prepare( 'SELECT * FROM %i WHERE thread_id = %d ORDER BY id ASC LIMIT %d', Schema::messages_table(), $thread_id, $limit );
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Chat storage tables; nothing to cache. Prepared above.
+		$rows = $wpdb->get_results( $query, ARRAY_A );
 
 		$output = [];
 		foreach ( (array) $rows as $row ) {
@@ -78,6 +102,7 @@ final class MessageRepository {
 
 	public function count_since( int $days ): int {
 		global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		return (int) $wpdb->get_var(
 			$wpdb->prepare(
 				'SELECT COUNT(*) FROM ' . esc_sql( Schema::messages_table() ) . ' WHERE created_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL %d DAY)',
@@ -100,6 +125,7 @@ final class MessageRepository {
 			$labels[] = gmdate( 'Y-m-d', time() - $i * DAY_IN_SECONDS );
 		}
 
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
 				'SELECT DATE(created_at) AS d, COUNT(*) AS msgs, COUNT(DISTINCT thread_id) AS sess

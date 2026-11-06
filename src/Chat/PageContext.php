@@ -1,7 +1,10 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Chat;
+
+use WP_Post;
 
 final class PageContext {
 
@@ -28,9 +31,11 @@ final class PageContext {
 		$content = '';
 
 		if ( $post_id > 0 ) {
-			$post   = get_post( $post_id );
-			$status = is_object( $post ) ? (string) $post->post_status : '';
-			if ( 'publish' === $status ) {
+			$post = get_post( $post_id );
+			// Anyone can send any page_url, so the prompt only describes a page the visitor asking
+			// could open themselves. A post another plugin restricts is treated like a page that did
+			// not resolve.
+			if ( $post instanceof WP_Post && 'publish' === $post->post_status && self::visible( $post ) ) {
 				$permalink = get_permalink( $post_id );
 				if ( is_string( $permalink ) && '' !== $permalink ) {
 					$url = $permalink;
@@ -39,7 +44,11 @@ final class PageContext {
 				if ( '' !== $post_title ) {
 					$title = $post_title;
 				}
-				$content = self::plain_excerpt( (string) $post->post_content, 4000 );
+				// A password-protected page shows its title but not its text until the visitor
+				// enters the password, and the prompt gets the same.
+				if ( ! post_password_required( $post ) ) {
+					$content = self::plain_excerpt( (string) $post->post_content, 4000 );
+				}
 			} else {
 				$post_id = 0;
 			}
@@ -62,7 +71,6 @@ final class PageContext {
 		if ( ! is_array( $filtered ) ) {
 			return $resolved;
 		}
-
 		return [
 			'url'     => (string) ( $filtered['url'] ?? $resolved['url'] ),
 			'title'   => (string) ( $filtered['title'] ?? $resolved['title'] ),
@@ -190,6 +198,16 @@ final class PageContext {
 		}
 
 		return $text;
+	}
+
+	/**
+	 * Whether the current visitor may see the post. ?p=N resolves to any post, so a type with no
+	 * public pages (a coupon, a form, a template) never counts; nor does a password-protected
+	 * post or one another plugin restricts.
+	 */
+	private static function visible( WP_Post $post ): bool {
+		/** This filter is documented in src/KnowledgeBase/Indexer.php */
+		return is_post_publicly_viewable( $post ) && ! (bool) apply_filters( 'alpha_chat_post_restricted', false, $post );
 	}
 
 	private static function bare_host( string $host ): string {

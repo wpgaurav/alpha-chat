@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Chat;
@@ -29,6 +30,7 @@ final class FaqRepository {
 	/** @return array{id:int, question:string, answer:string, sort_order:int, enabled:bool, created_at:string, updated_at:string}|null */
 	public function find( int $id ): ?array {
 		global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
 				'SELECT id, question, answer, sort_order, enabled, created_at, updated_at FROM ' . esc_sql( Schema::faqs_table() ) . ' WHERE id = %d',
@@ -44,6 +46,7 @@ final class FaqRepository {
 	 */
 	public function create( array $data ): int {
 		global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		$wpdb->insert(
 			Schema::faqs_table(),
 			[
@@ -83,6 +86,7 @@ final class FaqRepository {
 		if ( empty( $update ) ) {
 			return false;
 		}
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		return (bool) $wpdb->update( Schema::faqs_table(), $update, [ 'id' => $id ], $format, [ '%d' ] );
 	}
 
@@ -95,6 +99,7 @@ final class FaqRepository {
 
 	public function delete( int $id ): bool {
 		global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Chat storage tables; nothing to cache.
 		return (bool) $wpdb->delete( Schema::faqs_table(), [ 'id' => $id ], [ '%d' ] );
 	}
 

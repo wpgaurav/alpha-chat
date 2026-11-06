@@ -3,12 +3,23 @@ declare(strict_types=1);
 
 namespace AlphaChat\Settings;
 
+use AlphaChat\Chat\ResponseRules;
+use AlphaChat\Chat\Tasks;
+use AlphaChat\Frontend\Placement;
+use AlphaChat\KnowledgeBase\PostFields;
 use AlphaChat\Providers\ModelCatalog;
 use AlphaChat\Providers\ReasoningMap;
+use AlphaChat\Support\Vault;
 
+/**
+ * Alpha Chat settings. API keys are sealed with the site's salts and never printed back. Any
+ * setting, keys included, can come from the ALPHA_CHAT_CONFIG constant in wp-config.php instead;
+ * those values win and are never saved to the database.
+ */
 final class SettingsRepository {
 
 	public const OPTION_KEY = 'alpha_chat_settings';
+	public const CONSTANT   = 'ALPHA_CHAT_CONFIG';
 
 	/**
 	 * Resolved settings for this request.
@@ -32,7 +43,21 @@ final class SettingsRepository {
 			$saved = [];
 		}
 
-		$settings               = array_replace_recursive( self::defaults(), $saved );
+		$settings = array_replace_recursive( self::defaults(), $saved );
+		// Lists replace the default list rather than merging into it by index.
+		foreach ( [ 'predefined_questions', 'knowledge_post_types', 'launcher_places' ] as $key ) {
+			if ( isset( $saved[ $key ] ) && is_array( $saved[ $key ] ) ) {
+				$settings[ $key ] = array_values( $saved[ $key ] );
+			}
+		}
+		foreach ( ModelCatalog::secret_keys() as $key ) {
+			$settings[ $key ] = Vault::open( $settings[ $key ] ?? '' );
+		}
+		foreach ( self::constant() as $key => $value ) {
+			if ( array_key_exists( $key, self::defaults() ) ) {
+				$settings[ $key ] = $value;
+			}
+		}
 		$settings['chat_model'] = ModelCatalog::remap_chat_model( (string) ( $settings['chat_model'] ?? '' ) );
 
 		$this->resolved = $settings;
@@ -49,6 +74,37 @@ final class SettingsRepository {
 
 	public function get( string $key, mixed $default = null ): mixed {
 		return $this->all()[ $key ] ?? $default;
+	}
+
+	/** Whether wp-config.php sets this value, so the settings screen shows it read-only. */
+	public static function locked( string $key ): bool {
+		return array_key_exists( $key, self::constant() );
+	}
+
+	/** @return list<string> Settings set in wp-config.php. */
+	public static function locked_keys(): array {
+		return array_values( array_map( 'strval', array_keys( self::constant() ) ) );
+	}
+
+	/**
+	 * Seals API keys saved before keys were sealed. Runs once, on the upgrade that added sealing.
+	 */
+	public static function seal_stored_secrets(): void {
+		$saved = get_option( self::OPTION_KEY, [] );
+		if ( ! is_array( $saved ) ) {
+			return;
+		}
+		$changed = false;
+		foreach ( ModelCatalog::secret_keys() as $key ) {
+			$value = $saved[ $key ] ?? '';
+			if ( is_string( $value ) && '' !== $value && ! Vault::sealed( $value ) ) {
+				$saved[ $key ] = Vault::seal( $value );
+				$changed       = $saved[ $key ] !== $value || $changed;
+			}
+		}
+		if ( $changed ) {
+			update_option( self::OPTION_KEY, $saved, false );
+		}
 	}
 
 	/**
@@ -74,12 +130,38 @@ final class SettingsRepository {
 		if ( ! is_array( $output ) ) {
 			$output = [];
 		}
+		$locked = self::constant();
+		// Values wp-config.php sets are never stored.
+		$input = array_diff_key( $input, $locked );
 
-		$string_keys = [ 'llm_provider', 'chat_model', 'embedding_provider', 'embedding_model', 'welcome_message', 'fallback_message', 'system_prompt', 'launcher_nudge', 'launcher_position', 'contact_cta_label', 'contact_success_message', 'brand_name', 'contact_notify_email' ];
+		$string_keys = [ 'llm_provider', 'chat_model', 'embedding_provider', 'embedding_model', 'welcome_message', 'fallback_message', 'launcher_nudge', 'contact_cta_label', 'contact_success_message', 'brand_name' ];
 		foreach ( $string_keys as $key ) {
 			if ( isset( $input[ $key ] ) ) {
-				$output[ $key ] = sanitize_text_field( (string) $input[ $key ] );
+				$output[ $key ] = mb_substr( sanitize_text_field( (string) $input[ $key ] ), 0, 300 );
 			}
+		}
+		if ( isset( $input['contact_notify_email'] ) ) {
+			$email                          = sanitize_email( (string) $input['contact_notify_email'] );
+			$output['contact_notify_email'] = is_email( $email ) ? $email : '';
+		}
+		if ( isset( $input['launcher_position'] ) ) {
+			$output['launcher_position'] = in_array( $input['launcher_position'], [ 'left', 'center', 'right' ], true ) ? (string) $input['launcher_position'] : 'right';
+		}
+		// The system prompt keeps its line breaks.
+		if ( isset( $input['system_prompt'] ) ) {
+			$output['system_prompt'] = mb_substr( sanitize_textarea_field( (string) $input['system_prompt'] ), 0, 4000 );
+		}
+		if ( isset( $input['task_models'] ) ) {
+			$output['task_models'] = Tasks::sanitize( $input['task_models'] );
+		}
+		if ( isset( $input['response_rules'] ) ) {
+			$output['response_rules'] = implode( "\n", ResponseRules::lines( sanitize_textarea_field( (string) $input['response_rules'] ) ) );
+		}
+		if ( isset( $input['answer_length'] ) ) {
+			$output['answer_length'] = in_array( $input['answer_length'], ResponseRules::LENGTHS, true ) ? (string) $input['answer_length'] : 'short';
+		}
+		if ( isset( $input['topic_scope'] ) ) {
+			$output['topic_scope'] = in_array( $input['topic_scope'], ResponseRules::SCOPES, true ) ? (string) $input['topic_scope'] : 'site';
 		}
 
 		if ( isset( $input['reasoning_effort'] ) ) {
@@ -107,13 +189,16 @@ final class SettingsRepository {
 			if ( '' === $value || str_contains( $value, '•' ) ) {
 				continue;
 			}
-			$output[ $key ] = sanitize_text_field( $value );
+			if ( 1 === preg_match( '/\s/', $value ) || strlen( $value ) > 300 ) {
+				throw new \InvalidArgumentException( 'An API key is one value without spaces.' );
+			}
+			$output[ $key ] = Vault::seal( $value );
 		}
 
-		$bool_keys = [ 'chat_enabled', 'moderation_enabled', 'show_launcher', 'contact_form_enabled', 'ai_thread_titles' ];
+		$bool_keys = [ 'chat_enabled', 'moderation_enabled', 'show_launcher', 'contact_form_enabled', 'ai_thread_titles', 'ask_clarifying', 'suggest_handoff', 'gap_summaries' ];
 		foreach ( $bool_keys as $key ) {
 			if ( array_key_exists( $key, $input ) ) {
-				$output[ $key ] = (bool) $input[ $key ];
+				$output[ $key ] = in_array( $input[ $key ], [ true, 1, '1', 'on', 'true' ], true );
 			}
 		}
 
@@ -133,20 +218,45 @@ final class SettingsRepository {
 			'chunk_size_tokens'    => [ 64, 2048 ],
 			'chunk_overlap_tokens' => [ 0, 512 ],
 			'max_response_tokens'  => [ 64, 4096 ],
+			'message_max_chars'    => [ 200, 8000 ],
+			'max_turns'            => [ 2, 100 ],
+			'daily_token_budget'   => [ 0, 50000000 ],
+			'retention_days'       => [ 0, 3650 ],
 		];
 		foreach ( $int_keys as $key => [ $min, $max ] ) {
-			if ( isset( $input[ $key ] ) ) {
+			if ( isset( $input[ $key ] ) && is_numeric( $input[ $key ] ) ) {
 				$output[ $key ] = max( $min, min( $max, (int) $input[ $key ] ) );
 			}
 		}
 
 		if ( isset( $input['predefined_questions'] ) && is_array( $input['predefined_questions'] ) ) {
-			$output['predefined_questions'] = array_values(
-				array_filter(
-					array_map( 'sanitize_text_field', array_map( 'strval', $input['predefined_questions'] ) ),
-					static fn ( string $q ): bool => '' !== $q
-				)
+			$output['predefined_questions'] = array_slice(
+				array_values(
+					array_filter(
+						array_map( static fn ( $q ): string => mb_substr( sanitize_text_field( (string) $q ), 0, 120 ), $input['predefined_questions'] ),
+						static fn ( string $q ): bool => '' !== $q
+					)
+				),
+				0,
+				6
 			);
+		}
+
+		if ( isset( $input['knowledge_hidden_fields'] ) ) {
+			$output['knowledge_hidden_fields'] = implode( "\n", array_slice( PostFields::names( (string) $input['knowledge_hidden_fields'] ), 0, 200 ) );
+		}
+		if ( isset( $input['knowledge_post_types'] ) && is_array( $input['knowledge_post_types'] ) ) {
+			$output['knowledge_post_types'] = array_values( array_intersect( array_map( 'strval', $input['knowledge_post_types'] ), array_keys( self::post_types() ) ) );
+		}
+		if ( isset( $input['launcher_places'] ) && is_array( $input['launcher_places'] ) ) {
+			$output['launcher_places'] = array_values( array_intersect( array_map( 'strval', $input['launcher_places'] ), array_keys( Placement::choices() ) ) );
+		}
+		foreach ( [ 'launcher_paths', 'launcher_exclude' ] as $key ) {
+			if ( isset( $input[ $key ] ) ) {
+				$lines          = preg_split( '/\R/', sanitize_textarea_field( (string) $input[ $key ] ) ) ?: [];
+				$lines          = array_filter( array_map( static fn ( string $line ): string => mb_substr( trim( $line ), 0, 300 ), $lines ), static fn ( string $line ): bool => '' !== $line );
+				$output[ $key ] = implode( "\n", array_slice( array_values( array_unique( $lines ) ), 0, 50 ) );
+			}
 		}
 
 		if ( isset( $input['launcher_devices'] ) && is_array( $input['launcher_devices'] ) ) {
@@ -192,6 +302,26 @@ final class SettingsRepository {
 		 * @param array<string, mixed> $input  Raw input.
 		 */
 		return (array) apply_filters( 'alpha_chat_settings_sanitize', $output, $input );
+	}
+
+	/** @return array<string, string> Public post types Chat can learn from, by name => label. */
+	public static function post_types(): array {
+		$types = [];
+		foreach ( get_post_types( [ 'public' => true ], 'objects' ) as $type ) {
+			if ( 'attachment' !== $type->name ) {
+				$types[ $type->name ] = (string) $type->labels->name;
+			}
+		}
+		return $types;
+	}
+
+	/** @return array<string, mixed> Settings from the ALPHA_CHAT_CONFIG constant. */
+	private static function constant(): array {
+		if ( ! defined( self::CONSTANT ) ) {
+			return [];
+		}
+		$value = constant( self::CONSTANT );
+		return is_array( $value ) ? $value : [];
 	}
 
 	private static function sanitize_hex_color( string $value, string $fallback ): string {
@@ -260,7 +390,7 @@ final class SettingsRepository {
 				'xai_api_key'                => '',
 				'deepseek_api_key'           => '',
 				'voyage_api_key'             => '',
-				'chat_model'                 => 'gpt-5.6-luna',
+				'chat_model'                 => 'gpt-6-luna',
 				'reasoning_effort'           => ReasoningMap::DEFAULT,
 				'embedding_provider'         => 'openai',
 				'embedding_model'            => 'text-embedding-3-small',
@@ -273,8 +403,30 @@ final class SettingsRepository {
 				'similarity_score_threshold' => 0.4,
 				'welcome_message'            => __( 'Hi! How can I help you today?', 'alpha-chat' ),
 				'fallback_message'           => __( "Sorry, I couldn't find an answer for that.", 'alpha-chat' ),
-				'system_prompt'              => __( 'You are a helpful assistant. Answer using the provided context. If the answer is not in the context, say so.', 'alpha-chat' ),
+				// Added after the built-in answer rules; the rules already keep answers grounded.
+				'system_prompt'              => '',
 				'predefined_questions'       => [],
+				// How Chat answers.
+				'answer_length'              => 'short',
+				'topic_scope'                => 'site',
+				'ask_clarifying'             => true,
+				'suggest_handoff'            => true,
+				'response_rules'             => '',
+				'task_models'                => Tasks::defaults(),
+				// Limits.
+				'message_max_chars'          => 2000,
+				'max_turns'                  => 30,
+				'daily_token_budget'         => 500000,
+				'retention_days'             => 180,
+				// Knowledge.
+				'knowledge_post_types'       => [],
+				'knowledge_hidden_fields'    => '',
+				// Insights.
+				'gap_summaries'              => false,
+				// Where the floating launcher shows.
+				'launcher_places'            => [ Placement::SITEWIDE ],
+				'launcher_paths'             => '',
+				'launcher_exclude'           => '',
 				'colors'                     => [
 					'background'       => '#ffffff',
 					'assistant_bubble' => '#eef2ff',

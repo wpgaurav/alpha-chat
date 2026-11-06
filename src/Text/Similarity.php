@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Text;
@@ -17,7 +18,7 @@ final class Similarity {
 			return 0.0;
 		}
 
-		$dot   = 0.0;
+		$dot    = 0.0;
 		$norm_a = 0.0;
 		$norm_b = 0.0;
 
@@ -35,7 +36,26 @@ final class Similarity {
 	}
 
 	/**
-	 * Pack a float vector into a compact binary blob (little-endian float32).
+	 * The vector scaled to length 1, so cosine similarity against it is a plain dot product.
+	 *
+	 * @param list<float> $vector
+	 *
+	 * @return list<float>
+	 */
+	public static function normalize( array $vector ): array {
+		$norm = 0.0;
+		foreach ( $vector as $value ) {
+			$norm += $value * $value;
+		}
+		if ( $norm <= 0.0 ) {
+			return $vector;
+		}
+		$norm = sqrt( $norm );
+		return array_map( static fn ( float $value ): float => $value / $norm, $vector );
+	}
+
+	/**
+	 * Pack a float vector into a compact binary blob (little-endian float32, 4 bytes a value).
 	 *
 	 * @param list<float> $vector
 	 */

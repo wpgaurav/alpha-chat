@@ -65,6 +65,14 @@ final class RouteRegistrar {
 		$contacts = $this->container->get( ContactController::class );
 		$contacts->register( self::NAMESPACE );
 
+		/** @var AiController $ai */
+		$ai = $this->container->get( AiController::class );
+		$ai->register( self::NAMESPACE );
+
+		/** @var InsightsController $insights */
+		$insights = $this->container->get( InsightsController::class );
+		$insights->register( self::NAMESPACE );
+
 		/** @var FaqController $faqs */
 		$faqs = $this->container->get( FaqController::class );
 		$faqs->register( self::NAMESPACE );

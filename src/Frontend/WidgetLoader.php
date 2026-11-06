@@ -95,16 +95,21 @@ final class WidgetLoader {
 				'contactFormEnabled'    => (bool) ( $settings['contact_form_enabled'] ?? true ),
 				'contactCtaLabel'       => (string) ( $settings['contact_cta_label'] ?? '' ),
 				'contactSuccessMessage' => (string) ( $settings['contact_success_message'] ?? '' ),
+				'messageMaxChars'       => (int) ( $settings['message_max_chars'] ?? 2000 ),
 				'strings'               => [
-					'send'         => __( 'Send', 'alpha-chat' ),
-					'typing'       => __( 'Typing…', 'alpha-chat' ),
-					'reset'        => __( 'New conversation', 'alpha-chat' ),
-					'input'        => __( 'Type your message…', 'alpha-chat' ),
-					'nameLabel'    => __( 'Your name', 'alpha-chat' ),
-					'emailLabel'   => __( 'Your email', 'alpha-chat' ),
-					'messageLabel' => __( 'How can we help?', 'alpha-chat' ),
-					'cancel'       => __( 'Cancel', 'alpha-chat' ),
-					'submit'       => __( 'Send', 'alpha-chat' ),
+					'send'           => __( 'Send', 'alpha-chat' ),
+					'typing'         => __( 'Typing…', 'alpha-chat' ),
+					'reset'          => __( 'New conversation', 'alpha-chat' ),
+					'input'          => __( 'Type your message…', 'alpha-chat' ),
+					'nameLabel'      => __( 'Your name', 'alpha-chat' ),
+					'emailLabel'     => __( 'Your email', 'alpha-chat' ),
+					'messageLabel'   => __( 'How can we help?', 'alpha-chat' ),
+					'cancel'         => __( 'Cancel', 'alpha-chat' ),
+					'submit'         => __( 'Send', 'alpha-chat' ),
+					'noteLabel'      => __( 'Anything to add? (optional)', 'alpha-chat' ),
+					'transcriptNote' => __( 'Your conversation is sent with your message.', 'alpha-chat' ),
+					'close'          => __( 'Close', 'alpha-chat' ),
+					'dialogLabel'    => __( 'Chat', 'alpha-chat' ),
 				],
 			]
 		);
@@ -169,12 +174,18 @@ final class WidgetLoader {
 			return false;
 		}
 
-		$default = (bool) $this->settings->get( 'show_launcher', false );
+		$default = (bool) $this->settings->get( 'show_launcher', false )
+			&& Placement::matches(
+				array_values( array_map( 'strval', (array) $this->settings->get( 'launcher_places', [ Placement::SITEWIDE ] ) ) ),
+				(string) $this->settings->get( 'launcher_paths', '' ),
+				(string) $this->settings->get( 'launcher_exclude', '' ),
+				Placement::path()
+			);
 
 		/**
 		 * Filter whether to render the floating Alpha Chat widget on the current request.
 		 *
-		 * @param bool $default True if the site-wide launcher is enabled.
+		 * @param bool $default True if the launcher is on and this page is one of its places.
 		 */
 		return (bool) apply_filters( 'alpha_chat_display_widget', $default );
 	}

@@ -10,6 +10,7 @@ import { DashboardView } from './views/DashboardView';
 import { ContactsView } from './views/ContactsView';
 import { FaqsView } from './views/FaqsView';
 import { LogsView } from './views/LogsView';
+import { InsightsView } from './views/InsightsView';
 
 const tabs = [
 	{
@@ -30,6 +31,11 @@ const tabs = [
 	{
 		name: 'threads',
 		title: __( 'Conversations', 'alpha-chat' ),
+		className: 'alpha-chat-tab',
+	},
+	{
+		name: 'insights',
+		title: __( 'Insights', 'alpha-chat' ),
 		className: 'alpha-chat-tab',
 	},
 	{
@@ -74,6 +80,7 @@ export function App() {
 							) }
 							{ tab.name === 'faqs' && <FaqsView /> }
 							{ tab.name === 'threads' && <ThreadsView /> }
+							{ tab.name === 'insights' && <InsightsView /> }
 							{ tab.name === 'contacts' && <ContactsView /> }
 							{ tab.name === 'settings' && <SettingsView /> }
 							{ tab.name === 'logs' && <LogsView /> }

@@ -3,7 +3,11 @@ declare(strict_types=1);
 
 namespace AlphaChat\REST;
 
+use AlphaChat\Chat\Budget;
 use AlphaChat\Chat\ChatService;
+use AlphaChat\Chat\ThreadRepository;
+use AlphaChat\Database\Schema;
+use AlphaChat\Providers\ModelCatalog;
 use AlphaChat\Settings\SettingsRepository;
 use AlphaChat\Support\ClientIp;
 use AlphaChat\Support\RateLimiter;
@@ -17,6 +21,7 @@ final class ChatController {
 	public function __construct(
 		private readonly ChatService $chat,
 		private readonly SettingsRepository $settings,
+		private readonly ThreadRepository $threads,
 	) {}
 
 	public function register( string $namespace ): void {
@@ -36,6 +41,16 @@ final class ChatController {
 				'sanitize_callback' => 'esc_url_raw',
 			],
 			'origin_title' => [
+				'type'              => 'string',
+				'sanitize_callback' => 'sanitize_text_field',
+			],
+			// The conversation's token, issued with the first reply. Only its hash is stored.
+			'token'        => [
+				'type'              => 'string',
+				'sanitize_callback' => 'sanitize_text_field',
+			],
+			// A field people never see or fill; bots that fill it get an empty answer.
+			'website'      => [
 				'type'              => 'string',
 				'sanitize_callback' => 'sanitize_text_field',
 			],
@@ -69,9 +84,13 @@ final class ChatController {
 		if ( $guard instanceof WP_Error ) {
 			return $guard;
 		}
+		if ( self::is_bot( $request ) ) {
+			return new WP_REST_Response( [ 'reply' => '', 'sources' => [] ] );
+		}
 
+		[ $token, $args ] = $this->chat_args( $request );
 		try {
-			$result = $this->chat->send( ...$this->chat_args( $request ) );
+			$result = self::finish( $this->chat->send( ...$args ), $token );
 		} catch ( Throwable $e ) {
 			// 503, not 502: a CDN in front of the site replaces a 502 body with
 			// its own error page, so the actual reason ("API key is not
@@ -88,11 +107,14 @@ final class ChatController {
 			return $guard;
 		}
 
-		if ( headers_sent() ) {
+		if ( headers_sent() || self::is_bot( $request ) ) {
 			return $this->send( $request );
 		}
 
 		self::send_sse_headers();
+		// A visitor who closes the page mid-answer has still been charged for it: the answer is
+		// finished, saved and counted against the daily budget, just no longer sent.
+		ignore_user_abort( true );
 
 		// Proxies and PHP-FPM often close an idle connection well before a slow
 		// model emits its first token. A comment line is a no-op to the client
@@ -100,7 +122,7 @@ final class ChatController {
 		self::sse_comment( 'open' );
 
 		try {
-			[ $message, $thread, $session, $user, $origin, $origin_title ] = $this->chat_args( $request );
+			[ $token, [ $message, $thread, $session, $user, $origin, $origin_title ] ] = $this->chat_args( $request );
 			$result = $this->chat->send_streaming(
 				$message,
 				$thread,
@@ -112,7 +134,7 @@ final class ChatController {
 				},
 				$origin_title
 			);
-			self::sse_event( 'done', $result );
+			self::sse_event( 'done', self::finish( $result, $token ) );
 		} catch ( Throwable $e ) {
 			self::sse_event( 'error', [ 'message' => $e->getMessage() ] );
 		}
@@ -142,6 +164,16 @@ final class ChatController {
 		if ( ! (bool) $this->settings->get( 'chat_enabled', true ) ) {
 			return new WP_Error( 'alpha_chat_disabled', __( 'Chat is disabled.', 'alpha-chat' ), [ 'status' => 403 ] );
 		}
+		if ( ! $this->ready() ) {
+			return new WP_Error( 'alpha_chat_unavailable', __( 'Chat is not available right now.', 'alpha-chat' ), [ 'status' => 503 ] );
+		}
+
+		$message = trim( (string) $request->get_param( 'message' ) );
+		$max     = (int) $this->settings->get( 'message_max_chars', 2000 );
+		if ( mb_strlen( $message ) > $max ) {
+			/* translators: %d: maximum number of characters. */
+			return new WP_Error( 'alpha_chat_message_too_long', sprintf( __( 'Keep messages under %d characters.', 'alpha-chat' ), $max ), [ 'status' => 422 ] );
+		}
 
 		$too_many = new WP_Error(
 			'alpha_chat_rate_limited',
@@ -151,8 +183,14 @@ final class ChatController {
 
 		$session_hash = self::session_hash( $request );
 
-		[ $limit, $window ] = RateLimiter::limits( 'chat_session', 30, 60 );
+		[ $limit, $window ] = RateLimiter::limits( 'chat_session', 20, 60 );
 		if ( RateLimiter::hit( 'chat_' . $session_hash, $limit, $window ) ) {
+			return $too_many;
+		}
+
+		// A fresh token per message would dodge the session bucket, so the address has one too.
+		[ $ip_limit, $ip_window ] = RateLimiter::limits( 'chat_ip', 60, 600 );
+		if ( RateLimiter::hit( 'chat_ip_' . ClientIp::get(), $ip_limit, $ip_window ) ) {
 			return $too_many;
 		}
 
@@ -164,30 +202,99 @@ final class ChatController {
 			return $too_many;
 		}
 
+		$uuid = (string) $request->get_param( 'thread' );
+		if ( '' !== $uuid ) {
+			$thread = $this->threads->find_by_uuid( $uuid );
+			if ( null !== $thread && (int) $thread['message_count'] >= 2 * (int) $this->settings->get( 'max_turns', 30 ) ) {
+				return new WP_Error( 'alpha_chat_conversation_full', __( 'This conversation is long. Start a new one, or contact us and a person will help.', 'alpha-chat' ), [ 'status' => 409 ] );
+			}
+		}
+
+		if ( Budget::exhausted( (int) $this->settings->get( 'daily_token_budget', 0 ) ) ) {
+			return new WP_Error( 'alpha_chat_budget_spent', __( 'The assistant is resting for today. Contact us and a person will reply.', 'alpha-chat' ), [ 'status' => 503 ] );
+		}
+
 		return null;
 	}
 
+	/** Chat is on, its tables exist and the answer model's provider has a key. */
+	private function ready(): bool {
+		if ( ! Schema::ready() ) {
+			return false;
+		}
+		/**
+		 * Filter whether Chat can answer. Return true when a custom LLM provider
+		 * (alpha_chat_pre_llm_provider) needs no built-in key.
+		 *
+		 * @param bool|null $ready Null to check the built-in provider's key.
+		 */
+		$ready = apply_filters( 'alpha_chat_ready', null );
+		if ( is_bool( $ready ) ) {
+			return $ready;
+		}
+		$provider = (string) $this->settings->get( 'llm_provider', 'openai' );
+		foreach ( ModelCatalog::all()['providers'] as $entry ) {
+			if ( $entry['id'] === $provider ) {
+				return '' === $entry['secret_key'] || '' !== (string) $this->settings->get( $entry['secret_key'], '' );
+			}
+		}
+		return false;
+	}
+
+	/** People never fill the hidden field. */
+	private static function is_bot( WP_REST_Request $request ): bool {
+		return '' !== (string) $request->get_param( 'website' );
+	}
+
 	/**
-	 * @return array{0: string, 1: ?string, 2: string, 3: ?int, 4: string, 5: string}
+	 * The reply as the widget gets it: with the conversation's token, without token usage.
+	 *
+	 * @param array<string, mixed> $result
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function finish( array $result, string $token ): array {
+		unset( $result['usage'] );
+		return $result + [ 'token' => $token ];
+	}
+
+	/**
+	 * The conversation's token and the arguments for ChatService. A caller without a valid token
+	 * gets a new token and a new conversation.
+	 *
+	 * @return array{0: string, 1: array{0: string, 1: ?string, 2: string, 3: ?int, 4: string, 5: string}}
 	 */
 	private function chat_args( WP_REST_Request $request ): array {
-		$session_hash = self::session_hash( $request );
+		[ $thread, $token ] = self::identity( (string) $request->get_param( 'thread' ), (string) $request->get_param( 'token' ) );
+		$session_hash       = hash( 'sha256', $token );
 
-		$message      = (string) $request->get_param( 'message' );
-		$thread       = (string) $request->get_param( 'thread' );
-		$thread       = '' === $thread ? null : $thread;
+		$message      = trim( (string) $request->get_param( 'message' ) );
 		$user_id      = get_current_user_id();
 		$origin_url   = mb_substr( (string) $request->get_param( 'origin_url' ), 0, 500 );
 		$origin_title = mb_substr( (string) $request->get_param( 'origin_title' ), 0, 200 );
 
 		return [
-			$message,
-			$thread,
-			$session_hash,
-			$user_id > 0 ? $user_id : null,
-			$origin_url,
-			$origin_title,
+			$token,
+			[
+				$message,
+				$thread,
+				$session_hash,
+				$user_id > 0 ? $user_id : null,
+				$origin_url,
+				$origin_title,
+			],
 		];
+	}
+
+	/**
+	 * @return array{0: ?string, 1: string} The conversation to continue, if a token came with it, and the token.
+	 */
+	public static function identity( string $uuid, string $token ): array {
+		$token = (string) preg_replace( '/[^a-f0-9]/', '', strtolower( $token ) );
+		if ( 64 === strlen( $token ) && 1 === preg_match( '/^[0-9a-f-]{36}$/D', $uuid ) ) {
+			return [ $uuid, $token ];
+		}
+		return [ null, bin2hex( random_bytes( 32 ) ) ];
 	}
 
 	private static function send_sse_headers(): void {
@@ -235,18 +342,13 @@ final class ChatController {
 		}
 	}
 
+	/** The rate-limit bucket: the conversation's token when it has one, else the address. */
 	private static function session_hash( WP_REST_Request $request ): string {
-		$ip = ClientIp::get();
-		$ua = (string) $request->get_header( 'User-Agent' );
-
-		// Logged-in visitors get a stable identity that does not shift with a
-		// changing IP, so their thread survives a network change.
-		$user_id = get_current_user_id();
-		if ( $user_id > 0 ) {
-			return hash( 'sha256', 'user:' . $user_id . '|' . wp_salt( 'auth' ) );
+		$token = (string) preg_replace( '/[^a-f0-9]/', '', strtolower( (string) $request->get_param( 'token' ) ) );
+		if ( 64 === strlen( $token ) ) {
+			return hash( 'sha256', $token );
 		}
-
-		return hash( 'sha256', $ip . '|' . $ua . '|' . wp_salt( 'auth' ) );
+		return hash( 'sha256', ClientIp::get() . '|' . wp_salt( 'auth' ) );
 	}
 
 	/**

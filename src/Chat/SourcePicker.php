@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace AlphaChat\Chat;
@@ -21,7 +22,7 @@ final class SourcePicker {
 		$picked           = [];
 
 		foreach ( $chunks as $chunk ) {
-			$meta  = (array) ( $chunk['metadata'] ?? [] );
+			$meta  = $chunk['metadata'];
 			$title = trim( (string) ( $meta['title'] ?? '' ) );
 			$body  = trim( (string) ( $meta['content'] ?? '' ) );
 			$sid   = (int) ( $meta['source_id'] ?? 0 );
@@ -71,7 +72,8 @@ final class SourcePicker {
 		}
 
 		$hits = 0;
-		foreach ( $reply_grams as $gram ) {
+		// The shingle sets are keyed by shingle; iterating the values (all true) never matched.
+		foreach ( array_keys( $reply_grams ) as $gram ) {
 			if ( isset( $chunk_grams[ $gram ] ) ) {
 				++$hits;
 			}
@@ -84,8 +86,8 @@ final class SourcePicker {
 	 * @return array<string, true>
 	 */
 	private static function shingles( string $text ): array {
-		$text = mb_strtolower( wp_strip_all_tags( $text ) );
-		$text = preg_replace( '/[^\p{L}\p{N}\s]+/u', ' ', $text ) ?? $text;
+		$text  = mb_strtolower( wp_strip_all_tags( $text ) );
+		$text  = preg_replace( '/[^\p{L}\p{N}\s]+/u', ' ', $text ) ?? $text;
 		$words = preg_split( '/\s+/u', trim( $text ) ) ?: [];
 		$words = array_values(
 			array_filter(

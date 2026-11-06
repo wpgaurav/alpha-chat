@@ -13,6 +13,7 @@ import {
 import { __, sprintf } from '@wordpress/i18n';
 
 import { adminApi, KbItem } from '../api';
+import { KnowledgeStatus } from './KnowledgeStatus';
 
 const PER_PAGE = 20;
 
@@ -284,6 +285,7 @@ export function KnowledgeBaseView() {
 
 	return (
 		<div className="alpha-chat-kb">
+			<KnowledgeStatus />
 			{ notice && (
 				<Notice
 					status={ notice.status }
