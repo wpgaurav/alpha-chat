@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-06
+
+### Fixed
+- **The 0.6.0 upgrade could run many times at once.** Right after updating, every
+  request that arrived before the upgrade finished ran it too, and each one queued a
+  full relearn of the knowledge base. On a busy site that queued the same relearn
+  about 16 times. The schema upgrade and the relearn are now held by a lock, so one
+  request does the work and the rest carry on as before.
+- A relearn now replaces any relearn still waiting in the queue instead of adding a
+  second copy.
+
 ## [0.6.0] - 2026-11-06
 
 Brings over the chat engine improvements built in Core Support's Chat module. Live chat

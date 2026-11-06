@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace AlphaChat\Scheduler;
 
 use AlphaChat\KnowledgeBase\Indexer;
+use AlphaChat\Support\Mutex;
 
 /**
  * Indexing runs in the background on Action Scheduler, never while someone saves a post or waits
@@ -18,6 +19,8 @@ final class ReindexScheduler {
 	/** 1: learn every learned post again (an upgrade changed passages); 2: those the search model lacks. */
 	public const RELEARN_OPTION = 'alpha_chat_relearn';
 	public const BATCH          = 5;
+	/** Held while a pending relearn is queued. */
+	public const RELEARN_LOCK = 'alpha_chat_relearn_lock';
 
 	public function __construct( private readonly Indexer $indexer ) {}
 
@@ -92,6 +95,8 @@ final class ReindexScheduler {
 	 * upgrade that changes passages ($all), otherwise those the chosen search model lacks.
 	 */
 	public function queue_relearn( bool $all = false ): int {
+		// A new relearn replaces one still waiting, so it is never queued twice.
+		$this->clear_type( '' );
 		return $this->queue_sources( $this->indexer->posts_to_relearn( $all ) );
 	}
 
@@ -117,30 +122,58 @@ final class ReindexScheduler {
 		if ( 0 === $pending || ! $enabled ) {
 			return;
 		}
-		update_option( self::RELEARN_OPTION, 0, true );
-		$this->queue_relearn( 1 === $pending );
+		// Every request that loaded the option before it was cleared would queue the relearn
+		// again: on a busy site, right after an update, that was 16 copies. One request takes
+		// the lock and re-reads the option from the database; the rest back off.
+		if ( ! Mutex::claim( self::RELEARN_LOCK ) ) {
+			return;
+		}
+		try {
+			wp_cache_delete( 'alloptions', 'options' );
+			wp_cache_delete( self::RELEARN_OPTION, 'options' );
+			$pending = (int) get_option( self::RELEARN_OPTION, 0 );
+			if ( 0 === $pending ) {
+				return;
+			}
+			update_option( self::RELEARN_OPTION, 0, true );
+			$this->queue_relearn( 1 === $pending );
+		} finally {
+			Mutex::release( self::RELEARN_LOCK );
+		}
 	}
 
-	/** Unschedules the bulk jobs queued for a post type. @return int Jobs removed. */
+	/** Unschedules the bulk jobs queued for a post type ('' for relearn batches). @return int Jobs removed. */
 	public function clear_type( string $post_type ): int {
+		if ( ! function_exists( 'as_get_scheduled_actions' ) || ! function_exists( 'as_unschedule_action' ) ) {
+			return 0;
+		}
 		$removed = 0;
-		if ( function_exists( 'as_get_scheduled_actions' ) && function_exists( 'as_unschedule_action' ) ) {
+		$offset  = 0;
+		do {
 			$actions = as_get_scheduled_actions(
 				[
 					'hook'     => self::BULK_HOOK,
 					'group'    => self::GROUP,
 					'status'   => \ActionScheduler_Store::STATUS_PENDING,
-					'per_page' => 1000,
+					'per_page' => 500,
+					'offset'   => $offset,
+					'orderby'  => 'action_id',
 				]
 			);
+			$kept    = 0;
 			foreach ( $actions as $action ) {
 				$args = $action instanceof \ActionScheduler_Action ? array_values( $action->get_args() ) : [];
 				if ( ( $args[1] ?? '' ) === $post_type ) {
 					as_unschedule_action( self::BULK_HOOK, $args, self::GROUP );
 					++$removed;
+				} else {
+					++$kept;
 				}
 			}
-		}
+			// Unscheduled actions leave the pending list; the ones kept stay ahead of the next page.
+			$offset += $kept;
+			$read    = count( $actions );
+		} while ( 500 === $read );
 		return $removed;
 	}
 

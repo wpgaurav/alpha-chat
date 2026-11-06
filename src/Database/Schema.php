@@ -7,6 +7,8 @@ final class Schema {
 
 	public const VERSION = '1.7.0';
 	public const OPTION  = 'alpha_chat_db_version';
+	/** Held while the schema is upgraded. */
+	public const UPGRADE_LOCK = 'alpha_chat_upgrade_lock';
 
 	public static function install(): void {
 		global $wpdb;
@@ -152,8 +154,8 @@ final class Schema {
 	 * token ceiling. New installs get the defaults (180 days, 500,000 tokens a day).
 	 */
 	private static function keep_upgrade_behavior(): void {
-		$saved = get_option( 'alpha_chat_settings', [] );
-		$saved = is_array( $saved ) ? $saved : [];
+		$saved  = get_option( 'alpha_chat_settings', [] );
+		$saved  = is_array( $saved ) ? $saved : [];
 		$saved += [
 			'retention_days'     => 0,
 			'daily_token_budget' => 0,
@@ -187,6 +189,17 @@ final class Schema {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Schema check.
 		return $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) === $table;
+	}
+
+	/**
+	 * The schema version the database is at. Read again after taking the upgrade lock, when
+	 * another request may have finished the upgrade meanwhile.
+	 *
+	 * @phpstan-impure
+	 */
+	private static function installed_version(): string {
+		$version = get_option( self::OPTION, '' );
+		return is_string( $version ) ? $version : '';
 	}
 
 	/** The tables exist at the current version. */
@@ -225,8 +238,22 @@ final class Schema {
 	}
 
 	public static function maybe_upgrade(): void {
-		if ( get_option( self::OPTION ) !== self::VERSION ) {
-			self::install();
+		if ( self::VERSION === self::installed_version() ) {
+			return;
+		}
+		// Right after an update every request sees the old version. One runs the upgrade; the
+		// others serve as before and find it done on a later request.
+		if ( ! \AlphaChat\Support\Mutex::claim( self::UPGRADE_LOCK ) ) {
+			return;
+		}
+		try {
+			wp_cache_delete( 'alloptions', 'options' );
+			wp_cache_delete( self::OPTION, 'options' );
+			if ( self::VERSION !== self::installed_version() ) {
+				self::install();
+			}
+		} finally {
+			\AlphaChat\Support\Mutex::release( self::UPGRADE_LOCK );
 		}
 	}
 }

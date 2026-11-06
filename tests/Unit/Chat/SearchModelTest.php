@@ -165,6 +165,13 @@ final class SearchModelTest extends ChatStorageTestCase {
 		$scheduler->maybe_relearn( false );
 		$this->assertSame( [], $scheduled );
 
+		// Another request is already queuing it: this one backs off and queues nothing.
+		\AlphaChat\Support\Mutex::claim( ReindexScheduler::RELEARN_LOCK );
+		$scheduler->maybe_relearn( true );
+		$this->assertSame( [], $scheduled, 'Only the request holding the lock queues the relearn.' );
+		$this->assertSame( 1, $this->options[ ReindexScheduler::RELEARN_OPTION ] );
+		\AlphaChat\Support\Mutex::release( ReindexScheduler::RELEARN_LOCK );
+
 		$scheduler->maybe_relearn( true );
 		$this->assertSame( [ [ [ 3, 4 ], '' ] ], $scheduled, 'Every learned post, in one batch of up to five.' );
 		$this->assertSame( 0, $this->options[ ReindexScheduler::RELEARN_OPTION ] );

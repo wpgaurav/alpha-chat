@@ -4,7 +4,7 @@ Tags: ai, chatbot, openai, anthropic, rag, gpt, claude, grok, deepseek
 Requires at least: 6.5
 Tested up to: 6.7
 Requires PHP: 8.2
-Stable tag: 0.6.0
+Stable tag: 0.6.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -132,6 +132,9 @@ IPs are hashed before storage. Thread and message tables store only the message 
 6. Widget — floating nudge prompt, chat panel with source cards.
 
 == Changelog ==
+
+= 0.6.1 =
+* Fixed: right after updating to 0.6.0, the upgrade could run on many requests at once and queue the background relearn many times. The upgrade and the relearn now run once, under a lock, and a new relearn replaces one still waiting.
 
 = 0.6.0 =
 * New: **How Chat answers.** Answer length, topic scope (including "only what this site's content covers"), clarifying questions, pointing to the contact form, and up to 20 rules of your own.
