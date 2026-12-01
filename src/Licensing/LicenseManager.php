@@ -12,6 +12,9 @@ final class LicenseManager {
 	private const ITEM_ID      = 1172914;
 	private const OPTION_KEY   = 'alpha_chat_license';
 	private const UPDATE_CACHE = 'alpha_chat_update_info';
+	// Public release facts (version, changelog, no package) for sites without a license.
+	private const RELEASE_CACHE = 'alpha_chat_release_info';
+	private const PRODUCT_URL   = 'https://gauravtiwari.org/product/alpha-chat/';
 	private const PAGE_SLUG    = 'alpha-chat-license';
 	private const FAILURE_TTL  = HOUR_IN_SECONDS;
 
@@ -37,6 +40,9 @@ final class LicenseManager {
 		add_filter( 'pre_set_site_transient_update_plugins', [ $this, 'check_for_update' ] );
 		add_filter( 'plugins_api', [ $this, 'plugin_information' ], 10, 3 );
 		add_action( 'delete_site_transient_update_plugins', [ $this, 'clear_update_cache' ] );
+		add_filter( 'upgrader_pre_download', [ $this, 'refuse_download' ], 10, 4 );
+		add_filter( 'auto_update_plugin', [ $this, 'auto_update' ], 20, 2 );
+		add_action( 'in_plugin_update_message-' . $this->plugin_basename, [ $this, 'update_message' ] );
 		add_filter( 'plugin_action_links_' . $this->plugin_basename, [ $this, 'action_links' ] );
 	}
 
@@ -148,52 +154,38 @@ final class LicenseManager {
 		return $empty;
 	}
 
+	/**
+	 * Every site sees a newer release. With a valid license the entry carries
+	 * the package; without one it has no package, the way WordPress lists an
+	 * update it cannot install, and installing it stops with the license
+	 * message (refuse_download()).
+	 */
 	public function check_for_update( mixed $transient ): stdClass {
 		if ( ! $transient instanceof stdClass ) {
 			$transient = new stdClass();
 		}
-		$license = $this->license();
-		if ( 'valid' !== $license['status'] || '' === $license['license_key'] ) {
+
+		$licensed = $this->is_licensed();
+		$update   = $this->remote_release( $licensed );
+		if ( null === $update ) {
 			return $transient;
 		}
 
-		$update = get_transient( self::UPDATE_CACHE );
-		if ( false === $update ) {
-			$params = [
-				'item_id'  => self::ITEM_ID,
-				'site_url' => home_url(),
-			];
-			if ( '' !== $license['activation_hash'] ) {
-				$params['activation_hash'] = $license['activation_hash'];
-			} else {
-				$params['license_key'] = $license['license_key'];
-			}
-			$update = $this->request( 'get_license_version', $params );
-
-			if ( is_wp_error( $update ) ) {
-				// Cache the failure too. This filter runs several times per admin
-				// page load, and without a negative cache an unreachable licence
-				// server means a fresh 20-second blocking request every time.
-				set_transient( self::UPDATE_CACHE, [ 'failed' => true ], self::FAILURE_TTL );
-			} else {
-				set_transient( self::UPDATE_CACHE, $update, 12 * HOUR_IN_SECONDS );
-			}
-		}
-
-		if ( is_wp_error( $update ) || ! is_array( $update ) || ! empty( $update['failed'] ) || empty( $update['new_version'] ) ) {
-			return $transient;
-		}
-		if ( ! version_compare( (string) $update['new_version'], ALPHA_CHAT_VERSION, '>' ) ) {
+		$version = sanitize_text_field( (string) ( $update['new_version'] ?? '' ) );
+		if ( ! preg_match( '/^\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\.\d+)?$/D', $version ) || ! version_compare( $version, ALPHA_CHAT_VERSION, '>' ) ) {
 			// Declaring "no update" is what puts the plugin in the auto-update UI.
 			if ( ! isset( $transient->no_update ) || ! is_array( $transient->no_update ) ) {
 				$transient->no_update = [];
+			}
+			if ( isset( $transient->response ) && is_array( $transient->response ) ) {
+				unset( $transient->response[ $this->plugin_basename ] );
 			}
 			$transient->no_update[ $this->plugin_basename ] = (object) [
 				'id'          => $this->plugin_basename,
 				'slug'        => 'alpha-chat',
 				'plugin'      => $this->plugin_basename,
 				'new_version' => ALPHA_CHAT_VERSION,
-				'url'         => 'https://gauravtiwari.org/product/alpha-chat/',
+				'url'         => self::PRODUCT_URL,
 				'package'     => '',
 			];
 
@@ -203,37 +195,142 @@ final class LicenseManager {
 			$transient->response = [];
 		}
 
-		$transient->response[ $this->plugin_basename ] = (object) [
+		$item = (object) [
 			'id'           => $this->plugin_basename,
 			'slug'         => 'alpha-chat',
 			'plugin'       => $this->plugin_basename,
-			'new_version'  => sanitize_text_field( (string) $update['new_version'] ),
-			'url'          => esc_url_raw( (string) ( $update['url'] ?? 'https://gauravtiwari.org/product/alpha-chat/' ) ),
-			'package'      => esc_url_raw( (string) ( $update['package'] ?? '' ) ),
+			'new_version'  => $version,
+			'url'          => self::PRODUCT_URL,
+			'package'      => '',
 			'icons'        => is_array( $update['icons'] ?? null ) ? $update['icons'] : [],
 			'banners'      => is_array( $update['banners'] ?? null ) ? $update['banners'] : [],
 			'tested'       => sanitize_text_field( (string) ( $update['tested'] ?? '' ) ),
 			'requires_php' => sanitize_text_field( (string) ( $update['requires_php'] ?? ALPHA_CHAT_MIN_PHP ) ),
 		];
+
+		$package = esc_url_raw( (string) ( $update['package'] ?? '' ) );
+		if ( $licensed && 'valid' === ( $update['license_status'] ?? '' ) && 'https' === wp_parse_url( $package, PHP_URL_SCHEME ) ) {
+			$item->package = $package;
+		} else {
+			$item->upgrade_notice = $this->locked_message();
+		}
+
+		$transient->response[ $this->plugin_basename ] = $item;
+		if ( isset( $transient->no_update ) && is_array( $transient->no_update ) ) {
+			unset( $transient->no_update[ $this->plugin_basename ] );
+		}
 		return $transient;
+	}
+
+	private function is_licensed(): bool {
+		$license = $this->license();
+		return 'valid' === $license['status'] && '' !== $license['license_key'];
+	}
+
+	/**
+	 * The latest release. With a valid license it carries the package; without
+	 * one the request sends only the product and the installed version (no
+	 * key, no site address) and returns version and changelog with no package.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private function remote_release( ?bool $licensed = null ): ?array {
+		$licensed = $licensed ?? $this->is_licensed();
+		$cache    = $licensed ? self::UPDATE_CACHE : self::RELEASE_CACHE;
+		$update   = get_transient( $cache );
+
+		if ( false === $update ) {
+			$params = [ 'item_id' => self::ITEM_ID ];
+			if ( $licensed ) {
+				$license            = $this->license();
+				$params['site_url'] = home_url();
+				if ( '' !== $license['activation_hash'] ) {
+					$params['activation_hash'] = $license['activation_hash'];
+				} else {
+					$params['license_key'] = $license['license_key'];
+				}
+			}
+			$update = $this->request( 'get_license_version', $params, $licensed );
+
+			if ( is_wp_error( $update ) ) {
+				// Cache the failure too. This filter runs several times per admin
+				// page load, and without a negative cache an unreachable licence
+				// server means a fresh 20-second blocking request every time.
+				set_transient( $cache, [ 'failed' => true ], self::FAILURE_TTL );
+				return null;
+			}
+			set_transient( $cache, $update, ( $licensed ? 12 : 4 ) * HOUR_IN_SECONDS );
+		}
+
+		return is_array( $update ) && empty( $update['failed'] ) && ! empty( $update['new_version'] ) ? $update : null;
+	}
+
+	/** Why an update cannot be installed here, as plain text for update rows and upgrader errors. */
+	private function locked_message(): string {
+		if ( $this->is_licensed() ) {
+			return __( 'Your Alpha Chat license could not be confirmed for this update. Check it under Alpha Chat > License.', 'alpha-chat' );
+		}
+		return __( 'Activate your Alpha Chat license to update. Add your key under Alpha Chat > License.', 'alpha-chat' );
+	}
+
+	/** Whether a newer release is listed but cannot be installed (no package). */
+	private function update_locked(): bool {
+		$cache = get_site_transient( 'update_plugins' );
+		$entry = is_object( $cache ) && isset( $cache->response[ $this->plugin_basename ] ) ? (array) $cache->response[ $this->plugin_basename ] : [];
+		return ! empty( $entry['new_version'] ) && version_compare( (string) $entry['new_version'], ALPHA_CHAT_VERSION, '>' ) && empty( $entry['package'] );
+	}
+
+	/**
+	 * Stops a package-less update with the license message instead of
+	 * WordPress's "Update package not available" (bulk, single, Ajax, WP-CLI).
+	 */
+	public function refuse_download( mixed $reply, mixed $package, mixed $upgrader = null, mixed $hook_extra = [] ): mixed {
+		if ( false !== $reply || ! empty( $package ) || ! is_array( $hook_extra ) || ( $hook_extra['plugin'] ?? '' ) !== $this->plugin_basename ) {
+			return $reply;
+		}
+		return new WP_Error( 'alpha_chat_license_required', $this->locked_message() );
+	}
+
+	/** Never auto-update to a release that has no package. */
+	public function auto_update( mixed $update, mixed $item ): mixed {
+		$item = (object) $item;
+		return isset( $item->plugin ) && $item->plugin === $this->plugin_basename && empty( $item->package ) ? false : $update;
+	}
+
+	/** The Plugins screen row: after "Automatic update is unavailable", say what turns it on. */
+	public function update_message(): void {
+		if ( ! $this->update_locked() ) {
+			return;
+		}
+		printf(
+			' <strong>%s</strong> <a href="%s">%s</a>',
+			esc_html__( 'Activate your Alpha Chat license to update.', 'alpha-chat' ),
+			esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) ),
+			esc_html__( 'Add your license key', 'alpha-chat' )
+		);
 	}
 
 	public function plugin_information( mixed $result, string $action, object $args ): mixed {
 		if ( 'plugin_information' !== $action || 'alpha-chat' !== ( $args->slug ?? '' ) ) {
 			return $result;
 		}
-		$update = get_transient( self::UPDATE_CACHE );
-		if ( ! is_array( $update ) || ! empty( $update['failed'] ) ) {
+		$licensed = $this->is_licensed();
+		$update   = $this->remote_release( $licensed );
+		if ( null === $update ) {
 			return $result;
+		}
+		$sections = array_map( 'wp_kses_post', array_map( 'strval', is_array( $update['sections'] ?? null ) ? $update['sections'] : [] ) );
+		if ( empty( $sections['changelog'] ) ) {
+			$sections['changelog'] = '<p><a href="https://gauravtiwari.org/changelogs/alpha-chat/">' . esc_html__( 'See the changelog on gauravtiwari.org.', 'alpha-chat' ) . '</a></p>';
 		}
 		return (object) [
 			'name'          => 'Alpha Chat',
 			'slug'          => 'alpha-chat',
 			'version'       => sanitize_text_field( (string) ( $update['new_version'] ?? '' ) ),
 			'author'        => '<a href="https://gauravtiwari.org">Gaurav Tiwari</a>',
-			'homepage'      => 'https://gauravtiwari.org/product/alpha-chat/',
-			'download_link' => esc_url_raw( (string) ( $update['package'] ?? '' ) ),
-			'sections'      => is_array( $update['sections'] ?? null ) ? $update['sections'] : [],
+			'homepage'      => self::PRODUCT_URL,
+			'download_link' => $licensed && 'valid' === ( $update['license_status'] ?? '' ) ? esc_url_raw( (string) ( $update['package'] ?? '' ) ) : '',
+			'sections'      => $sections,
 			'banners'       => is_array( $update['banners'] ?? null ) ? $update['banners'] : [],
 			'icons'         => is_array( $update['icons'] ?? null ) ? $update['icons'] : [],
 			'requires'      => ALPHA_CHAT_MIN_WP,
@@ -251,6 +348,7 @@ final class LicenseManager {
 
 		try {
 			delete_transient( self::UPDATE_CACHE );
+			delete_transient( self::RELEASE_CACHE );
 			delete_site_transient( 'update_plugins' );
 		} finally {
 			self::$clearing_update_cache = false;
@@ -329,22 +427,27 @@ final class LicenseManager {
 	}
 
 	/** @param array<string, int|string> $parameters
+	 *  @param bool $identify False for the public release lookup (no site details).
 	 *  @return array<string, mixed>|WP_Error
 	 */
-	private function request( string $action, array $parameters ): array|WP_Error {
-		$parameters['current_version']  = ALPHA_CHAT_VERSION;
-		$parameters['platform_version'] = get_bloginfo( 'version' );
-		$parameters['server_version']   = PHP_VERSION;
-		$response                       = wp_remote_post(
-			add_query_arg( 'fluent-cart', sanitize_key( $action ), self::SERVER_URL ),
-			[
-				'timeout'     => 20,
-				'redirection' => 2,
-				'sslverify'   => true,
-				'body'        => $parameters,
-				'headers'     => [ 'Accept' => 'application/json' ],
-			]
-		);
+	private function request( string $action, array $parameters, bool $identify = true ): array|WP_Error {
+		$parameters['current_version'] = ALPHA_CHAT_VERSION;
+		$args                          = [
+			'timeout'     => 20,
+			'redirection' => 2,
+			'sslverify'   => true,
+			'body'        => $parameters,
+			'headers'     => [ 'Accept' => 'application/json' ],
+		];
+		if ( $identify ) {
+			$args['body']['platform_version'] = get_bloginfo( 'version' );
+			$args['body']['server_version']   = PHP_VERSION;
+		} else {
+			// The public release lookup sends only the product and the installed
+			// version. WordPress's default user-agent carries the site address.
+			$args['user-agent'] = 'WordPress/' . get_bloginfo( 'version' );
+		}
+		$response = wp_remote_post( add_query_arg( 'fluent-cart', sanitize_key( $action ), self::SERVER_URL ), $args );
 		if ( is_wp_error( $response ) ) {
 			return new WP_Error( 'alpha_chat_license_connection', __( 'Alpha Chat could not reach the license server.', 'alpha-chat' ) );
 		}

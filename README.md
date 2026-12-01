@@ -144,7 +144,7 @@ See `HOOKS.md` for the full list. Highlights:
 - Chat messages and visitor metadata (session hash of IP+UA, never the raw IP) are stored in `wp_alpha_chat_threads` and `wp_alpha_chat_messages`.
 - Contact submissions are stored in `wp_alpha_chat_contacts` with a hashed IP.
 - Chat and embedding requests go to the provider you configure. No telemetry is sent to any other endpoint.
-- License activation, deactivation, and update checks contact `gauravtiwari.org` with the license key, product ID, site URL, plugin version, WordPress version and PHP version. Nothing is sent before a key is entered. Signed packages are returned only to a valid activation.
+- License activation, deactivation, and update checks contact `gauravtiwari.org` with the license key, product ID, site URL, plugin version, WordPress version and PHP version. Without a key, the update check sends only the product ID and the installed version (no site URL) to learn whether a new version exists. Signed packages are returned only to a valid activation.
 - Request logs are kept for 30 days. Chat threads and contact submissions stay until an admin deletes them or the plugin is uninstalled.
 - The visitor's browser keeps the conversation ID in local storage.
 - Uninstall (`uninstall.php`) drops all plugin tables, options, post meta, and scheduled Action Scheduler jobs.

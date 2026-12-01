@@ -47,4 +47,32 @@ final class LicenseManagerTest extends TestCase {
 
 		$this->assertSame( 1, $deletions );
 	}
+
+	public function test_package_less_update_stops_with_license_message(): void {
+		if ( ! class_exists( \WP_Error::class ) ) {
+			require_once dirname( __DIR__, 2 ) . '/tests/Support/WpErrorStub.php';
+		}
+		$manager = new LicenseManager();
+		Functions\when( 'get_option' )->justReturn( [] );
+		Functions\when( 'sanitize_text_field' )->returnArg();
+		Functions\when( 'sanitize_key' )->returnArg();
+		Functions\when( '__' )->returnArg();
+
+		$error = $manager->refuse_download( false, '', null, [ 'plugin' => 'alpha-chat/alpha-chat.php' ] );
+		$this->assertInstanceOf( \WP_Error::class, $error );
+		$this->assertSame( 'alpha_chat_license_required', $error->get_error_code() );
+		$this->assertStringStartsWith( 'Activate your Alpha Chat license to update.', $error->get_error_message() );
+
+		// Other plugins, real packages and earlier short-circuits pass through.
+		$this->assertFalse( $manager->refuse_download( false, '', null, [ 'plugin' => 'other/other.php' ] ) );
+		$this->assertFalse( $manager->refuse_download( false, 'https://example.com/a.zip', null, [ 'plugin' => 'alpha-chat/alpha-chat.php' ] ) );
+		$this->assertTrue( $manager->refuse_download( true, '', null, [ 'plugin' => 'alpha-chat/alpha-chat.php' ] ) );
+	}
+
+	public function test_package_less_update_never_auto_updates(): void {
+		$manager = new LicenseManager();
+		$this->assertFalse( $manager->auto_update( true, (object) [ 'plugin' => 'alpha-chat/alpha-chat.php', 'package' => '' ] ) );
+		$this->assertTrue( $manager->auto_update( true, (object) [ 'plugin' => 'alpha-chat/alpha-chat.php', 'package' => 'https://example.com/a.zip' ] ) );
+		$this->assertNull( $manager->auto_update( null, (object) [ 'plugin' => 'other/other.php', 'package' => '' ] ) );
+	}
 }

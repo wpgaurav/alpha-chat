@@ -4,7 +4,7 @@ Tags: ai, chatbot, openai, anthropic, rag, gpt, claude, grok, deepseek
 Requires at least: 6.5
 Tested up to: 6.7
 Requires PHP: 8.2
-Stable tag: 0.6.1
+Stable tag: 0.6.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -53,7 +53,7 @@ Alpha Chat turns your WordPress content into a conversational interface. It spli
 
 No telemetry: Alpha Chat doesn't send usage statistics, your content or your visitors' data to gauravtiwari.org.
 
-License and updates: when you activate a license, Alpha Chat sends the license key, the product ID, your site address and the plugin version, plus your WordPress and PHP versions, to the FluentCart store at gauravtiwari.org. It contacts the store again when you deactivate the license and when WordPress checks for updates. Nothing is sent before you enter a key. Update packages download over HTTPS from the store or its Cloudflare R2 storage.
+License and updates: when you activate a license, Alpha Chat sends the license key, the product ID, your site address and the plugin version, plus your WordPress and PHP versions, to the FluentCart store at gauravtiwari.org. It contacts the store again when you deactivate the license and when WordPress checks for updates. Without a license, the update check sends only the product ID and the installed version, with no key and no site address, to learn whether a new version exists. Update packages download over HTTPS from the store or its Cloudflare R2 storage.
 
 Nothing goes to an AI provider until you add that provider's API key. WordPress adds your site address and WordPress version to the user-agent of every outbound request, so connected services can see which site is calling.
 
@@ -132,6 +132,9 @@ IPs are hashed before storage. Thread and message tables store only the message 
 6. Widget — floating nudge prompt, chat panel with source cards.
 
 == Changelog ==
+
+= 0.6.2 =
+* New: Sites without an active license now see new versions under Dashboard > Updates and on the Plugins screen, with the changelog under View details. Installing one (from either screen, in bulk or with WP-CLI) stops with "Activate your Alpha Chat license to update" and a link to the license screen, instead of WordPress's "Update package not available". The lookup sends only the product and the installed version, not your site address. With an active license, updates install as before.
 
 = 0.6.1 =
 * Fixed: right after updating to 0.6.0, the upgrade could run on many requests at once and queue the background relearn many times. The upgrade and the relearn now run once, under a lock, and a new relearn replaces one still waiting.
